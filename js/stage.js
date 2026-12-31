@@ -1,8 +1,10 @@
 // The lesson picture: falling notes, mist, keyboard and hands on one canvas.
 import {clusters,isBlack} from './arrange.js';
 import {play} from './audio.js';
-export const HAND=[{c:'#ff86bd',deep:'#c23a80',rgb:'255,134,189'},{c:'#4fe6cc',deep:'#128a80',rgb:'79,230,204'}];
-const AMBER='255,205,110',RED='255,92,92',NAMES=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+import {drawHand,spread} from './hands.js';
+export const HAND=[{c:'#ff8d63',rgb:'255,141,99'},{c:'#46eaec',rgb:'70,234,236'}],look={tone:0,numbers:true};
+const INK='#1b1a1f',PAPER='#fbfaf6',RED='255,77,87',FONT='"Shantell Sans",sans-serif',NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const wob=(p,k)=>Math.sin(p*12.9+k*78.2)*.9; // the same small unevenness every time, so lines look drawn
 export const noteName=p=>NAMES[p%12];
 const calm=matchMedia('(prefers-reduced-motion: reduce)');
 const whiteOf=p=>Math.floor(p/12)*7+[0,0,1,1,2,3,3,4,4,5,5,6][p%12],pitchOfWhite=w=>Math.floor(w/7)*12+[0,2,4,5,7,9,11][((w%7)+7)%7];
@@ -13,9 +15,9 @@ function puff(rgb){
   r.addColorStop(0,`rgba(${rgb},.75)`);r.addColorStop(.4,`rgba(${rgb},.26)`);r.addColorStop(1,`rgba(${rgb},0)`);g.fillStyle=r;g.fillRect(0,0,64,64);return puffs[rgb]=c;
 }
 export class Stage{
-  constructor(canvas,{keysOnly=false,onKey=()=>{},onHit=()=>{},onWrong=()=>{},onEnd=()=>{},onPick=()=>{}}={}){
-    Object.assign(this,{cv:canvas,g:canvas.getContext('2d'),keysOnly,onKey,onHit,onWrong,onEnd,onPick});
-    this.notes=[];this.mist=[];this.down=new Map();this.flash=new Map();this.hands=[null,null];this.now=0;this.speed=1;this.playing=false;this.lo=60;this.hi=76;
+  constructor(canvas,{onKey=()=>{},onHit=()=>{},onWrong=()=>{},onEnd=()=>{},onPick=()=>{}}={}){
+    Object.assign(this,{cv:canvas,g:canvas.getContext('2d'),onKey,onHit,onWrong,onEnd,onPick});
+    this.notes=[];this.mist=[];this.stars=[...Array(46)].map((_,i)=>[(i*.618034)%1,(i*.754878+.13)%1,i%9?.7+(i*7%5)*.22:2.6,i]);this.down=new Map();this.flash=new Map();this.hands=[null,null];this.now=0;this.speed=1;this.playing=false;this.lo=60;this.hi=76;
     new ResizeObserver(()=>this.size()).observe(canvas);this.size();
     canvas.addEventListener('pointerdown',e=>{
       const r=canvas.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,p=this.keyAt(x,y);
@@ -28,14 +30,13 @@ export class Stage{
   stop(){cancelAnimationFrame(this.raf);this.raf=0;this.playing=false}
   size(){
     const r=this.cv.getBoundingClientRect(),d=Math.min(2.5,devicePixelRatio||1);if(!r.width)return;
-    this.W=r.width;this.H=r.height;this.cv.width=r.width*d;this.cv.height=r.height*d;this.g.setTransform(d,0,0,d,0,0);this.layout();
+    this.dpr=d;this.W=r.width;this.H=r.height;this.cv.width=r.width*d;this.cv.height=r.height*d;this.g.setTransform(d,0,0,d,0,0);this.layout();
   }
   layout(){
     if(!this.W)return;
     const n=whiteOf(this.hi)-whiteOf(this.lo)+1;this.kw=this.W/n;this.w0=whiteOf(this.lo);
-    if(this.keysOnly){this.top=this.H*.32;this.kh=this.H*.68;this.apron=0}
-    else{this.kh=Math.min(this.H*.25,this.kw*4.6);this.apron=Math.min(this.H*.09,this.kw*1.2);this.top=this.H-this.kh-this.apron}
-    this.pps=this.top/(this.W>this.H?2.5:3.4);this.hands=[null,null];
+    this.kh=Math.min(this.H*(this.W>this.H?.31:.25),this.kw*5.3);this.apron=Math.min(this.H*.2,this.kw*3.3);this.top=this.H-this.kh-this.apron;
+    this.pps=this.top/(this.W>this.H?2:3.4);this.hands=[null,null];
   }
   // show only the keys this song needs, at least two octaves
   range(notes){
@@ -81,7 +82,7 @@ export class Stage{
   }
   tick(ts){
     this.raf=requestAnimationFrame(this.tick);const dt=Math.min(.05,(ts-this.last)/1000);this.last=ts;
-    if(this.playing&&!this.ended&&!this.keysOnly){
+    if(this.playing&&!this.ended){
       const s=this.steps[this.i];
       if(!this.waiting){this.now+=dt*this.speed;if(s&&this.now>=s.t){this.now=s.t;this.waiting=true}}
       for(const n of this.notes)if(!n.state&&!n.mine&&n.t<=this.now){this.land(n);if(!this.mute)play(n.p,n.v,n.d/this.speed)}
@@ -90,12 +91,14 @@ export class Stage{
     this.draw(dt,ts);
   }
   draw(dt,ts){
-    const {g,W,H,top}=this;if(!W)return;g.clearRect(0,0,W,H);
-    if(!this.keysOnly)this.lanes();
+    const {g,W,H,top}=this;if(!W)return;g.fillStyle='#121016';g.fillRect(0,0,W,H);
+    for(const [x,y,r,i] of this.stars){g.globalAlpha=calm.matches?.7:.55+.35*Math.sin(ts/900+i*2.4);g.fillStyle='#fff';g.beginPath();g.arc(x*W,y*H,r,0,7);g.fill()}g.globalAlpha=1;
+    
+    this.lanes();
     this.drawMist(dt);              // behind the notes, so it never hides what comes next
-    if(!this.keysOnly)this.drawNotes(ts);
+    this.drawNotes(ts);
     this.keys(ts);
-    if(!this.keysOnly)for(const h of [0,1])this.hand(h,dt,ts);
+    for(const h of [0,1])this.hand(h,dt,ts);
   }
   drawMist(dt){
     const {g}=this;
@@ -103,51 +106,50 @@ export class Stage{
     for(const m of this.mist){m.age+=dt;m.x+=m.vx*dt;m.y+=m.vy*dt;m.vx*=.97;const k=m.age/m.max;if(k<1){g.globalAlpha=(1-k)*.5;const r=m.r*(1+k*1.3);g.drawImage(puff(m.rgb),m.x-r,m.y-r,r*2,r*2)}}
     this.mist=this.mist.filter(m=>m.age<m.max);g.globalAlpha=1;g.globalCompositeOperation='source-over';
   }
-  lanes(){
-    const {g,top,kw}=this;
-    for(let p=this.lo;p<=this.hi;p++)if(p%12===0||p%12===5){const x=this.x(p)-kw/2;g.fillStyle=p%12?'rgba(190,215,255,.05)':'rgba(190,215,255,.13)';g.fillRect(x-.5,0,1,top)}
-    const want=this.waiting?this.steps[this.i].notes:[];
-    for(const n of want)if(!n.state){const w=isBlack(n.p)?kw*.6:kw,x=this.x(n.p)-w/2,l=g.createLinearGradient(0,top-this.H*.45,0,top);l.addColorStop(0,`rgba(${AMBER},0)`);l.addColorStop(1,`rgba(${AMBER},.2)`);g.fillStyle=l;g.fillRect(x,0,w,top)}
+  lanes(){ // a quiet band above the keys the player should press now
+    const {g,top,kw}=this;if(!this.waiting)return;
+    for(const n of this.steps[this.i].notes)if(!n.state){const w=isBlack(n.p)?kw*.6:kw,x=this.x(n.p)-w/2;g.fillStyle=`rgba(${HAND[n.h].rgb},.13)`;g.fillRect(x,0,w,top)}
   }
-  drawNotes(ts){
-    const {g,top,kw}=this;g.save();g.beginPath();g.rect(0,0,this.W,top);g.clip();
+  drawNotes(){
+    const {g,top,kw}=this;g.save();g.beginPath();g.rect(0,0,this.W,top);g.clip();g.lineJoin='round';g.textAlign='center';
+    const lw=Math.max(1.5,Math.min(3,kw*.09)),last=[];
     for(const n of this.notes){
       const b=this.y(n.t),t=this.y(n.t+n.d);if(t>top||b<-20)continue;
-      const w=Math.min(46,(isBlack(n.p)?.58:.84)*kw),x=this.x(n.p)-w/2,h=Math.max(b-t-3,15),y=b-h,r=Math.min(w/2,h/2,11),C=HAND[n.h],held=n.state===1&&b>top;
-      if(held&&this.playing&&!this.waiting&&!calm.matches&&Math.random()<.4)this.fog(x+w/2,top,C.rgb,1);
-      g.globalAlpha=n.state===2?.25:(n.mine||!this.steps.length)?1:.38;
-      g.drawImage(puff(C.rgb),x-w*.7,y-w*.5,w*2.4,h+w);
-      const f=g.createLinearGradient(0,y,0,b);f.addColorStop(0,C.deep);f.addColorStop(.75,C.c);f.addColorStop(1,'#fff');
-      g.fillStyle=f;g.beginPath();g.roundRect(x,y,w,h,r);g.fill();
-      if(isBlack(n.p)){g.fillStyle='rgba(8,14,44,.32)';g.fill()}
-      g.fillStyle='rgba(255,255,255,.35)';g.beginPath();g.roundRect(x+w*.14,y+4,Math.max(2,w*.12),Math.max(2,h-10),3);g.fill();
-      if(this.picked===n){g.strokeStyle='#fff';g.lineWidth=3;g.beginPath();g.roundRect(x-3,y-3,w+6,h+6,r+3);g.stroke()}
-      if(w>=13&&h>=15){const z=Math.min(17,w*.6,h*.78);g.fillStyle='#07102e';g.font=`900 ${z}px Nunito,system-ui,sans-serif`;g.textAlign='center';g.fillText(noteName(n.p),x+w/2,b-3-Math.min(6,(h-z)/2))}
+      const w=Math.min(54,(isBlack(n.p)?.62:.86)*kw),x=this.x(n.p)-w/2,h=Math.max(b-t-3,16),y=b-h,C=HAND[n.h],held=n.state===1&&b>top,e=Math.min(1.6,w*.05)*Math.min(1,h/110);
+      if(held&&this.playing&&!this.waiting&&!calm.matches&&Math.random()<.35)this.fog(x+w/2,top,C.rgb,1);
+      g.globalAlpha=n.state===2?.28:(n.mine||!this.steps.length)?1:.36;
+      g.beginPath();g.moveTo(x+wob(n.p,1)*e,y);g.lineTo(x+w+wob(n.p,2)*e,y);g.lineTo(x+w+wob(n.p,3)*e,b);g.lineTo(x+wob(n.p,4)*e,b);g.closePath();
+      g.fillStyle=C.c;g.fill();if(isBlack(n.p)){g.fillStyle='rgba(27,26,31,.28)';g.fill()}
+      g.strokeStyle=this.picked===n?PAPER:INK;g.lineWidth=this.picked===n?lw*1.6:lw;g.stroke();
+      const z=Math.min(24,w*.72,Math.max(11,h*.98));let side=false;
+      if(w>=11&&h>=z*.9){
+        g.fillStyle=INK;g.font=`700 ${noteName(n.p).length>1?z*.78:z}px ${FONT}`;g.fillText(noteName(n.p),x+w/2,b-Math.max(3,Math.min(7,(h-z*.7)/2)));
+        if(look.numbers&&n.f&&h>z*2.5&&z>10){const c=b-z*1.62-4;g.beginPath();g.arc(x+w/2,c,z*.47,0,7);g.fill();g.fillStyle=C.c;g.font=`800 ${z*.7}px ${FONT}`;g.fillText(n.f,x+w/2,c+z*.25)}
+        else if(look.numbers&&n.f&&kw>13)side=true;
+      }else side=look.numbers&&n.f&&kw>13;
+      if(side)last.push(()=>{g.globalAlpha=n.state===2?.28:1;g.fillStyle=C.c;g.font=`800 ${Math.max(12,Math.min(17,kw*.5))}px ${FONT}`;g.textAlign='left';g.fillText(n.f,x+w+4,b-Math.max(2,h/2-6));g.textAlign='center'});
     }
+    for(const f of last)f();
     g.restore();g.globalAlpha=1;
-    const l=g.createLinearGradient(0,top-26,0,top);l.addColorStop(0,'rgba(160,205,255,0)');l.addColorStop(1,'rgba(160,205,255,.2)');g.fillStyle=l;g.fillRect(0,top-26,this.W,26);
   }
   keys(ts){
-    const {g,top,kh,kw}=this,wanted=new Set(this.waiting?this.steps[this.i].notes.filter(n=>!n.state).map(n=>n.p):[]),pulse=.5+.5*Math.sin(ts/190);
-    const glow=p=>{ // [rgb, strength]
-      if(wanted.has(p))return [AMBER,.55+.45*pulse];
+    const {g,top,kh,kw}=this,wanted=new Map(this.waiting?this.steps[this.i].notes.filter(n=>!n.state).map(n=>[n.p,HAND[n.h].rgb]):[]),pulse=calm.matches?1:.5+.5*Math.sin(ts/230),lw=Math.max(1.2,Math.min(3,kw*.075));
+    const tint=p=>{ // [rgb, strength]
+      if(wanted.has(p))return [wanted.get(p),.45+.55*pulse];
       const f=this.flash.get(p);if(f){const a=ts-f.at,k=f.hold?(a<f.hold?1:1-(a-f.hold)/180):1-a/420;if(k>0)return [f.rgb,k];this.flash.delete(p)}
-      return [...this.down.values()].includes(p)?['190,220,255',.8]:null;
+      return [...this.down.values()].includes(p)?['170,165,181',.7]:null;
     };
-    if(this.apron){const a=g.createLinearGradient(0,top+kh,0,this.H);a.addColorStop(0,'#1b2350');a.addColorStop(1,'#0b1030');g.fillStyle=a;g.fillRect(0,top+kh,this.W,this.apron+1)}
-    g.fillStyle='#050817';g.fillRect(0,top,this.W,kh);
-    const glows=[],key=(p,black)=>{
-      const w=black?kw*.6:kw-1.5,h=black?kh*.62:kh-2,x=this.x(p)-w/2,G=glow(p),sink=G&&!wanted.has(p)?2:0,f=g.createLinearGradient(0,top,0,top+h);
-      if(black){f.addColorStop(0,'#0a0f26');f.addColorStop(.86,'#2a3566');f.addColorStop(1,'#151c40')}else{f.addColorStop(0,'#b9c6ea');f.addColorStop(.12,'#eef3ff');f.addColorStop(1,'#d5def7')}
-      g.fillStyle=f;g.beginPath();g.roundRect(x,top+sink,w,h,[0,0,Math.min(6,w/4),Math.min(6,w/4)]);g.fill();
-      if(G){const l=g.createLinearGradient(0,top,0,top+h);l.addColorStop(0,`rgba(${G[0]},${G[1]})`);l.addColorStop(1,`rgba(${G[0]},${G[1]*.55})`);g.fillStyle=l;g.fill();
-        glows.push([G,x-w*.6,top-w*.9,w*2.2,w*1.8])}
-      if(!black&&p%12===0&&kw>13&&!this.keysOnly){g.fillStyle='#4a588f';g.font=`800 ${Math.min(12,kw*.4)}px Nunito,system-ui,sans-serif`;g.textAlign='center';g.fillText('C'+(p/12-1),x+w/2,top+h-6)}
+    g.fillStyle=INK;g.fillRect(0,top-lw,this.W,kh+lw*2);g.lineJoin='round';
+    const key=(p,black)=>{
+      const w=black?kw*.6:kw,h=black?kh*.62:kh,x=this.x(p)-w/2,G=tint(p),sink=G&&!wanted.has(p)?Math.min(3,kh*.02):0,r=Math.min(7,w*.2),e=Math.min(1.2,kw*.035);
+      g.beginPath();g.moveTo(x+wob(p,1)*e,top);g.lineTo(x+w+wob(p+1,1)*e,top);g.lineTo(x+w+wob(p,2)*e,top+h-r+sink);g.quadraticCurveTo(x+w,top+h+sink,x+w-r,top+h+sink+wob(p,3)*e);g.lineTo(x+r,top+h+sink+wob(p,4)*e);g.quadraticCurveTo(x,top+h+sink,x+wob(p,5)*e,top+h-r+sink);g.closePath();
+      g.fillStyle=black?INK:PAPER;g.fill();if(G){g.fillStyle=`rgba(${G[0]},${G[1]})`;g.fill()}
+      g.strokeStyle=INK;g.lineWidth=lw;g.stroke();
+      if(black){g.strokeStyle='rgba(251,250,246,.2)';g.lineWidth=Math.max(1,lw*.5);g.beginPath();g.moveTo(x+w*.24,top+h*.08);g.lineTo(x+w*.22,top+h*.8);g.stroke()}
+      else if(kw>15&&p%12===0){g.fillStyle='#5b5762';g.font=`600 ${Math.min(17,kw*.42)}px ${FONT}`;g.textAlign='center';g.fillText('C'+(p/12-1),x+w/2,top+h-Math.max(6,kh*.045))}
     };
     for(let p=this.lo;p<=this.hi;p++)if(!isBlack(p))key(p,false);
     for(let p=this.lo;p<=this.hi;p++)if(isBlack(p))key(p,true);
-    g.globalCompositeOperation='lighter';for(const [G,...box] of glows){g.globalAlpha=G[1]*.6;g.drawImage(puff(G[0]),...box)}g.globalAlpha=1;g.globalCompositeOperation='source-over';
-    g.fillStyle='rgba(150,225,255,.9)';g.fillRect(0,top-1.5,this.W,1.5);
   }
   // ---- hands ----
   hand(h,dt,ts){
@@ -160,7 +162,7 @@ export class Stage{
       const near=used.reduce((a,u)=>Math.abs(u[0]-f)<Math.abs(a[0]-f)?u:a);
       for(const q of cs.slice(k+1,k+5)){
         if(q.t-this.now>1.4)break;const n=q.notes.find(n=>n.f===f);if(!n)continue;const x=this.x(n.p);
-        if(used.every(([u,ux])=>{const d=s*(x-ux)*Math.sign(f-u);return d>kw*.4&&d<Math.abs(f-u)*kw*1.8}))return [x,isBlack(n.p)];break;
+        if(used.every(([u,ux])=>{const d=s*(x-ux)*Math.sign(f-u);return d>kw*.4&&d<Math.abs(f-u)*kw*1.35}))return [x,isBlack(n.p)];break;
       }
       const lo=used.filter(u=>u[0]<f).sort((a,b)=>b[0]-a[0])[0],hi=used.filter(u=>u[0]>f).sort((a,b)=>a[0]-b[0])[0];
       return [lo&&hi?lo[1]+(hi[1]-lo[1])*(f-lo[0])/(hi[0]-lo[0]):near[1]+s*kw*(f-near[0])*.96,false];
@@ -170,41 +172,15 @@ export class Stage{
       const on=n&&(n.state===1&&this.now<n.t+n.d||this.waiting&&!n.state&&this.steps[this.i].notes.includes(n));
       // while waiting, the finger taps the key to show the way
       const press=on?(n.state===1?1:.5+.5*Math.sin(ts/190)):0;
-      tips.push({x,y:top+kh*(black?.44:f===1?.86:.74)-(1-press)*kh*.05,press,f,use:!!n});
+      tips.push({x,y:top+kh*(black?(f===1?.52:.45):f===1?.85:f===5?.8:.75)-(1-press)*kh*.045*(n?1:1.6),press,f,use:!!n});
     }
+    // idle fingers never share a spot with a neighbor
+    for(const go of [1,-1])for(let i=go>0?1:3;i>=0&&i<5;i+=go){const a=tips[i-go],t=tips[i],d=s*go*(t.x-a.x);if(!t.use&&d<kw*.78&&(i||a.use||d>-kw))t.x=a.x+s*go*kw*.78}
     const st=this.hands[h]||={tips:tips.map(t=>({...t})),px:null},e=1-Math.exp(-dt*(calm.matches?60:24));
     tips.forEach((t,i)=>{const o=st.tips[i];o.x+=(t.x-o.x)*e;o.y+=(t.y-o.y)*e;o.press+=(t.press-o.press)*(1-Math.exp(-dt*30));o.f=t.f;o.use=t.use});
-    const mid=st.tips.slice(1).reduce((a,t)=>a+t.x,0)/4;st.px=st.px===null?mid:st.px+(mid-st.px)*e;
-    this.drawHand(h,st,s);
-  }
-  drawHand(h,{tips,px},s){
-    const {g,kw,kh,top}=this,C=HAND[h],u=Math.min(kw*1.04,kh*.5),py=top+kh+u*.75,cx=px-s*u*.1,skin=g.createLinearGradient(0,top+kh*.4,0,py+u*1.6);
-    skin.addColorStop(0,'#fff1e8');skin.addColorStop(.5,'#f3cfbf');skin.addColorStop(1,'#a9748c');
-    const back=new Path2D(),X=k=>cx+s*u*k;
-    back.moveTo(X(-1.72),py+u*.35);back.bezierCurveTo(X(-1.6),py-u*.35,X(-1.25),py-u*.62,X(-.7),py-u*.66);back.bezierCurveTo(X(.2),py-u*.78,X(1.1),py-u*.66,X(1.62),py-u*.3);
-    back.bezierCurveTo(X(2),py+u*.3,X(1.5),py+u*1.5,X(1.35),py+u*4);back.lineTo(X(-1.3),py+u*4);back.bezierCurveTo(X(-1.35),py+u*1.8,X(-1.9),py+u*1.2,X(-1.72),py+u*.35);
-    const fingers=tips.map(t=>{
-      const thumb=t.f===1,bx=thumb?X(-1.2):X((t.f-3.42)*.8),by=thumb?py+u*.7:py-u*[0,0,.16,.26,.2,-.02][t.f];
-      const mx=(bx+t.x)/2+(thumb?-s*u*.42:(t.x-bx)*.12),my=(by+t.y)/2-(thumb?-u*.05:u*.2*(1-t.press)),r0=u*(thumb?.46:.43),r1=u*(thumb?.35:.3),L=[],R=[];
-      for(let i=0;i<=14;i++){const k=i/14,q=1-k,x=q*q*bx+2*q*k*mx+k*k*t.x,y=q*q*by+2*q*k*my+k*k*t.y,dx=2*q*(mx-bx)+2*k*(t.x-mx),dy=2*q*(my-by)+2*k*(t.y-my),l=Math.hypot(dx,dy)||1,r=r0+(r1-r0)*k+u*.025*Math.sin(k*9.4);L.push([x-dy/l*r,y+dx/l*r]);R.unshift([x+dy/l*r,y-dx/l*r])}
-      const a=Math.atan2(t.y-my,t.x-mx),path=new Path2D(),edge=new Path2D();
-      for(const P of [path,edge]){L.forEach(([x,y],i)=>i?P.lineTo(x,y):P.moveTo(x,y));P.arc(t.x,t.y,r1,a+Math.PI/2,a-Math.PI/2,true);R.forEach(([x,y])=>P.lineTo(x,y))}
-      path.arc(bx,by,r0,a-Math.PI/2,a+Math.PI/2,true);path.closePath();return {t,path,edge,bx,by,r1};
-    });
-    g.save();g.fillStyle=skin;
-    g.shadowColor='rgba(4,8,30,.6)';g.shadowBlur=13;g.shadowOffsetY=5;g.fill(back);for(const f of fingers)g.fill(f.path);
-    g.shadowColor='transparent';
-    for(const {t,path,edge,bx,by,r1} of fingers){
-      g.fillStyle=skin;g.fill(path);
-      const e=g.createLinearGradient(bx,by,t.x,t.y);e.addColorStop(.05,'rgba(130,62,95,0)');e.addColorStop(.75,'rgba(130,62,95,.5)');g.strokeStyle=e;g.lineWidth=1.2;g.stroke(edge);
-    }
-    // the back of the hand covers the finger roots so they grow out of it
-    g.fillStyle=skin;g.fill(back);
-    for(const {t,bx,by} of fingers)if(t.f>1){const k=g.createRadialGradient(bx,by+u*.12,0,bx,by+u*.12,u*.36);k.addColorStop(0,'rgba(255,246,238,.28)');k.addColorStop(1,'rgba(255,246,238,0)');g.fillStyle=k;g.fillRect(bx-u,by-u,u*2,u*2)}
-    for(const {t,r1} of fingers){ // numbered fingertips in the hand's colour
-      g.fillStyle=t.use?C.c:'#fff7f1';g.strokeStyle=C.c;g.lineWidth=1.5;g.beginPath();g.arc(t.x,t.y,r1*.76,0,7);g.fill();g.stroke();
-      if(r1>5.5){g.fillStyle='#0a1236';g.font=`900 ${r1*1.12}px Nunito,system-ui,sans-serif`;g.textAlign='center';g.textBaseline='middle';g.fillText(t.f,t.x,t.y+.5);g.textBaseline='alphabetic'}
-    }
-    g.restore();
+    // the palm follows the four long fingers, and leans in when they reach for black keys
+    const u=Math.min(kw*1.02,kh*.23),px=st.tips.slice(1).reduce((a,t)=>a+t.x-s*u*spread(t.f),0)/4,deep=st.tips.slice(1).reduce((a,t)=>a+t.y,0)/4-(top+kh*.75),py=top+kh*.75+u*2.62+deep*.55,q=1-Math.exp(-dt*(calm.matches?60:18));
+    st.px=st.px===null?px:st.px+(px-st.px)*q;st.py=st.py===undefined?py:st.py+(py-st.py)*q;
+    drawHand(this.g,{tips:st.tips,palm:{x:st.px,y:st.py},s,u,tone:look.tone,color:HAND[h].c,numbers:look.numbers,top,bottom:this.H,dpr:this.dpr,W:this.W,fade:!this.icon});
   }
 }

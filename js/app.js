@@ -1,13 +1,18 @@
 import {STARTERS} from './songs.js';
-import {Stage,HAND,noteName} from './stage.js';
+import {Stage,HAND,look,noteName} from './stage.js';
+import {SKINS} from './hands.js';
 import {Detector} from './listen.js';
 import {audio,play,hush,session,samplesReady,mute,state} from './audio.js';
 import {sound} from './media.js';
-import {sky} from './sky.js';
 import * as store from './store.js';
 import {LEVELS,clean,splitHands,atLevel,addFingers,lessonSteps} from './arrange.js';
 
-const $=id=>document.getElementById(id),show=id=>{for(const m of document.querySelectorAll('.screen'))m.hidden=m.id!==id};
+const $=id=>document.getElementById(id),TABS=['home','songs','settings'],icon=(n,c='')=>`<svg class="i ${c}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+const show=id=>{
+  for(const m of document.querySelectorAll('.screen'))m.hidden=m.id!==id;
+  $('tabs').hidden=!TABS.includes(id);for(const b of $('tabs').children)b.setAttribute('aria-current',b.dataset.tab===id?'page':'false');
+  document.querySelector('[name=theme-color]').content=id==='lesson'?'#121016':'#faf7f2';document.body.classList.toggle('night',id==='lesson');
+};
 const copy=ns=>ns.map(n=>({...n,o:n}));
 let songs=[],song=null;
 
@@ -15,60 +20,93 @@ let songs=[],song=null;
 function ask(title,text,buttons,stars){ // resolves with the index of the button pressed
   const d=$('ask');if(d.open)d.close();
   d.querySelector('h2').textContent=title;d.querySelector('p').textContent=text;
-  const s=d.querySelector('.stars');s.hidden=stars===undefined;s.innerHTML=[1,2,3].map(i=>`<i class="${i<=stars?'':'off'}">★</i>`).join('');s.ariaLabel=`${stars} of 3 stars`;
+  const s=d.querySelector('.stars');s.hidden=stars===undefined;s.innerHTML=[1,2,3].map(i=>icon('star',i<=stars?'on':'')).join('');s.ariaLabel=`${stars} of 3 stars`;
   return new Promise(done=>{
     const end=i=>{d.oncancel=null;d.close();done(i)};
-    d.querySelector('.row').replaceChildren(...buttons.map((b,i)=>{const e=document.createElement('button');e.textContent=b;e.onclick=()=>end(i);return e}));
+    d.querySelector('.row').replaceChildren(...buttons.map((b,i)=>{const e=document.createElement('button');e.textContent=b;e.className=i?'quiet':'main';e.onclick=()=>end(i);return e}));
     d.oncancel=e=>{e.preventDefault();end(buttons.length-1)};d.showModal();
   });
 }
 let lock;const awake=async on=>{try{if(on)lock||=await navigator.wakeLock?.request('screen');else{await lock?.release();lock=null}}catch{lock=null}};
-function sketch(cv,notes,secs=16){ // a song's own notes, drawn as its picture
-  const r=cv.getBoundingClientRect(),d=Math.min(2,devicePixelRatio);if(!r.width||!notes.length)return;cv.width=r.width*d;cv.height=r.height*d;
-  secs=Math.min(secs,notes.at(-1).t+notes.at(-1).d-notes[0].t);
-  const g=cv.getContext('2d'),t0=notes[0].t,ns=notes.filter(n=>n.t<t0+secs),ps=ns.map(n=>n.p),lo=Math.min(...ps)-2,hi=Math.max(...ps)+2,W=cv.width,H=cv.height*(cv.id==='cover'?1:.66);
-  g.globalCompositeOperation='lighter';
-  for(const n of ns){const x=(n.t-t0)/secs*W,y=(1-(n.p-lo)/(hi-lo))*(H-14*d)+5*d,w=Math.max(6*d,n.d/secs*W-2*d),C=HAND[n.h??1];g.fillStyle=`rgba(${C.rgb},.16)`;g.beginPath();g.roundRect(x-5*d,y-5*d,w+10*d,16*d,8*d);g.fill();g.fillStyle=C.c;g.beginPath();g.roundRect(x,y,w,6*d,3*d);g.fill()}
+function sketch(cv,notes,secs=14){ // a song's own notes, drawn as its picture
+  const r=cv.getBoundingClientRect(),d=Math.min(3,devicePixelRatio);if(!r.width||!notes.length)return;cv.width=r.width*d;cv.height=r.height*d;
+  const g=cv.getContext('2d'),t0=notes[0].t,wide=r.width>120;secs=wide?secs:Math.min(5,secs);secs=Math.min(secs,notes.at(-1).t+notes.at(-1).d-t0);
+  const ns=notes.filter(n=>n.t<t0+secs),ps=ns.map(n=>n.p),lo=Math.min(...ps),hi=Math.max(...ps),W=cv.width,H=cv.height,m=(wide?16:8)*d,th=Math.min(H*.12,Math.max(4*d,(H-2*m)/(hi-lo+3)));
+  g.fillStyle='#121016';g.fillRect(0,0,W,H);
+  if(wide)for(let i=0;i<30;i++){g.globalAlpha=.6;g.fillStyle='#fff';g.beginPath();g.arc(i*.618034%1*W,(i*.754878+.1)%1*H,(i%7?.7:1.6)*d,0,7);g.fill()}g.globalAlpha=1;
+  for(const n of ns){const x=m+(n.t-t0)/secs*(W-2*m),y=m+(1-(n.p-lo)/(hi-lo||1))*(H-2*m-th);g.fillStyle=HAND[n.h??1].c;g.fillRect(x,y,Math.max(3*d,Math.min(W-m-x,n.d/secs*(W-2*m)-d*1.5)),th)}
 }
 const minutes=s=>s<60?`${Math.round(s)} seconds`:`${Math.floor(s/60)} min ${Math.round(s%60)} s`;
 
-// ---- home ----
-const toy=new Stage($('toy'),{keysOnly:true,onKey:p=>{audio();play(p,.7,1);toy.flash.set(p,{at:performance.now(),rgb:HAND[p%2].rgb});toy.fog(toy.x(p),toy.top+6,HAND[p%2].rgb,14)}});
-const toyRange=()=>{toy.lo=60;toy.hi=innerWidth>innerHeight?88:72;toy.layout()};addEventListener('resize',toyRange);
-async function home(){
-  lesson.stop();song=null;show('home');toyRange();toy.size();toy.start();
-  const saved=await store.all(),ids=new Set(saved.map(s=>s.id));
-  songs=[...saved.filter(s=>!s.starter).sort((a,b)=>b.added-a.added),...STARTERS.map(s=>ids.has(s.id)?saved.find(x=>x.id===s.id):structuredClone(s))];
-  $('songs').replaceChildren(...songs.map(s=>{
-    const b=document.createElement('button'),c=document.createElement('canvas'),d=document.createElement('div'),t=document.createElement('b'),k=document.createElement('span'),n=Object.values(s.stars||{}).reduce((a,x)=>a+x,0);
-    b.className='card';t.textContent=s.title;k.textContent=n?`★ ${n}`:s.by||'New';d.append(t,k);b.append(c,d);b.onclick=()=>open(s);return b;
-  }));
-  document.querySelectorAll('.card canvas').forEach((c,i)=>sketch(c,songs[i].notes));
+// ---- home, songs ----
+const hero=new Stage($('hero'),{onKey:p=>{audio();play(p,.7,1);hero.flash.set(p,{at:performance.now(),rgb:HAND[p<60?0:1].rgb})},onEnd:()=>heroPlay()});
+let featured,place={};
+function heroPlay(){ // the featured song, playing by itself without sound
+  const ns=addFingers(copy(featured.notes)),from=ns[0].t,cut=ns.filter(n=>n.t<from+14);hero.load(cut,{watch:true,speed:.8,from,to:from+14});hero.mute=true;hero.start();
 }
+const ago=t=>{const d=Math.round((new Date().setHours(0,0,0,0)-new Date(t).setHours(0,0,0,0))/864e5);return Date.now()-t<36e5?'Just now':d<1?'Today':d<2?'Yesterday':d<7?new Date(t).toLocaleDateString('en',{weekday:'long'}):d<14?'Last week':d<31?'This month':new Date(t).toLocaleDateString('en',{month:'long'})};
+const starCount=s=>Object.entries(s.stars||{}).filter(([k])=>k.startsWith(`${s.level??0}:`)).reduce((a,[,x])=>a+x,0);
+function row(s){
+  const b=document.createElement('button'),c=document.createElement('canvas'),d=document.createElement('span'),t=document.createElement('b'),k=document.createElement('small'),n=starCount(s);
+  b.className='card song';t.textContent=s.title;k.textContent=s.by||`Added ${ago(s.added).toLowerCase().replace(/^(\w+day)$/,m=>/yesterday|today/.test(m)?m:m[0].toUpperCase()+m.slice(1))}`;d.append(t,k);b.append(c,d);
+  const pill=document.createElement('span');pill.className='pill';pill.innerHTML=n?icon('star','on')+n:'Play';b.append(pill);b.onclick=()=>open(s);return b;
+}
+function fill(id,list){$(id).replaceChildren(...list.map(row));$(id).querySelectorAll('canvas').forEach((c,i)=>sketch(c,list[i].notes))}
+async function home(tab='home'){
+  lesson.stop();if(song&&song.id!=='tutorial')store.pref('last',song.id);song=null;show(tab);
+  const saved=await store.all(),ids=new Set(saved.map(s=>s.id));if(song)return;
+  const mine=saved.filter(s=>!s.starter).sort((a,b)=>b.added-a.added),classics=STARTERS.map(s=>ids.has(s.id)?saved.find(x=>x.id===s.id):structuredClone(s));songs=[...mine,...classics];
+  if(tab==='home'){
+    const last=store.pref('last');featured=songs.find(s=>s.id===last)||songs[0];const begun=starCount(featured)>0;
+    $('feature-head').textContent=begun?'Keep going':featured.starter?'Start here':'Your latest';$('f-name').textContent=featured.title;$('f-sub').textContent=featured.by||`${featured.notes.length} notes`;$('f-go').onclick=()=>open(featured);
+    hero.size();heroPlay();fill('recent',songs.filter(s=>s!==featured).slice(0,4));
+  }else hero.stop();
+  if(tab==='songs'){
+    fill('mine',mine);fill('classics',classics);
+    if(!mine.length){const c=document.createElement('div');c.className='card empty';c.innerHTML='<span><b>None yet</b><small>Add a video and it shows up here.</small></span><button class="main">Add</button>';c.lastChild.onclick=()=>$('pick').click();$('mine').append(c)}
+  }
+  $(tab).scrollTop=place[tab]||0;
+}
+for(const id of TABS)$(id).onscroll=()=>{if(!$(id).hidden)place[id]=$(id).scrollTop};
+for(const b of $('tabs').children)b.onclick=()=>{if(b.dataset.tab===tabNow())place[b.dataset.tab]=0;history.replaceState(null,'','#'+b.dataset.tab);home(b.dataset.tab)};
+// The address says which screen this is, so the phone's back swipe and a refresh both work.
+const tabNow=()=>TABS.find(t=>location.hash==='#'+t)||'home';
+const go=hash=>{if(location.hash!==hash)history.pushState({in:1},'',hash)};
+const back=fallback=>history.state?.in?history.back():fallback();
+async function route(){
+  const [,id]=/^#song\/([^/]+)/.exec(location.hash)||[];
+  if(id){lesson.stop();const s=songs.find(s=>s.id===id)||(await store.all()).find(s=>s.id===id)||STARTERS.find(s=>s.id===id);if(s)return open(songs.includes(s)||!s.starter?s:structuredClone(s))}
+  return home(tabNow());
+}
+onpopstate=()=>{if($('ask').open)$('ask').querySelector('.row').lastChild.click();route()};
 
 // ---- song page ----
 const key=id=>`${song.level??0}:${id}`;
 function open(s){
   if(!s.starter&&s.arr!==2){s.notes=splitHands(s.notes.map(({h,x,...n})=>n));s.arr=2;store.save(s)}
-  song=s;show('song');toy.stop();$('song').scrollTop=0;$('name').value=s.title;
-  $('del').hidden=!!s.starter;sketch($('cover'),s.notes,30);drawSong();
+  const same=song===s;song=s;show('song');go('#song/'+s.id);hero.stop();if(!same)$('song').scrollTop=0;title(s.title);
+  $('del').hidden=!!s.starter;sketch($('cover'),s.notes);drawSong();
 }
+const title=t=>{const e=$('name');e.value=t;e.style.height='auto';e.style.height=e.scrollHeight+'px'};
 function drawSong(){
   const full=song.notes,lv=song.level??0,steps=lessonSteps(addFingers(atLevel(copy(full),lv))),n=full.at(-1);
   $('facts').textContent=`${full.length} notes, ${minutes(n.t+n.d)}`;
   $('levels').replaceChildren(...LEVELS.map((l,i)=>{const b=document.createElement('button');b.textContent=l;b.ariaPressed=String(i===lv);b.onclick=()=>{song.level=i;store.save(song);drawSong()};return b}));
   const begun=steps.some(s=>song.stars?.[key(s.id)]),next=steps.findIndex(s=>!song.stars?.[key(s.id)]&&!(begun&&s.watch)),at=next<0?0:next;
-  $('go').textContent=at===0?'Watch it first':next<0?'Play it again':`Continue: ${steps[at].title}`;$('go').onclick=()=>lesson.open(at);
-  const rows=new Map();steps.forEach((s,i)=>{const k=s.watch?'Watch the hands':s.whole?'Whole song':`Part ${s.part+1}`;(rows.get(k)||rows.set(k,[]).get(k)).push([s,i])});
+  $('go').textContent=at===0?'Watch':next<0?'Replay':'Play';$('go').onclick=()=>lesson.open(at);
+  const where=s=>s.watch?'See it played':s.whole?'Whole song':`Part ${s.part+1}`,short={'Right hand':'Right','Left hand':'Left','Both hands':'Both','Full speed':'Full'};
+  $('go-name').textContent=where(steps[at]);$('go-sub').textContent=at===0?'Hands and notes':steps[at].name;
+  const rows=new Map();steps.forEach((s,i)=>{const k=where(s);(rows.get(k)||rows.set(k,[]).get(k)).push([s,i])});
   $('path').replaceChildren(...[...rows].map(([k,ss])=>{
-    const li=document.createElement('li'),b=document.createElement('b');b.textContent=k;li.append(b);
-    for(const [s,i] of ss){const e=document.createElement('button'),st=song.stars?.[key(s.id)];e.textContent=(s.watch?'Play':s.name)+(st&&!s.watch?' '+'★'.repeat(st):'');e.className=st?'done':i===at?'next':'';e.onclick=()=>lesson.open(i);li.append(e)}
+    const li=document.createElement('div'),b=document.createElement('b'),box=document.createElement('div');li.className='card part';b.textContent=k;li.append(b,box);
+    for(const [s,i] of ss){const e=document.createElement('button'),st=s.watch?0:song.stars?.[key(s.id)]||0;e.innerHTML=`${s.watch?'Watch':short[s.name]||s.name}${st?`<span>${icon('star','on').repeat(st)}</span>`:''}`;if(st)e.ariaLabel=`${s.name}, ${st} of 3 stars`;e.className='quiet';e.onclick=()=>lesson.open(i);box.append(e)}
     return li;
   }));
 }
-$('name').onchange=()=>{song.title=$('name').value.trim()||song.title;$('name').value=song.title;store.save(song)};
-document.querySelector('#song .back').onclick=home;
-$('del').onclick=async()=>{if(await ask('Delete this song?','It will be gone from this phone.',['Keep it','Delete'])===1){await store.remove(song.id);home()}};
+$('name').oninput=()=>{const e=$('name');if(/\n/.test(e.value)){e.value=e.value.replace(/\n/g,'');e.blur()}title(e.value)};
+$('name').onchange=()=>{song.title=$('name').value.trim()||song.title;title(song.title);store.save(song)};
+document.querySelector('#song .back').onclick=()=>back(()=>{history.replaceState(null,'','#home');home()});
+$('del').onclick=async()=>{if(await ask('Delete this song?','It will be gone from this phone.',['Keep','Delete'])===1){await store.remove(song.id);song=null;back(()=>{history.replaceState(null,'','#home');home()})}};
 $('share').onclick=async()=>{
   const {title,notes}=song,f=new File([JSON.stringify({keyfall:1,title,notes})],title.replace(/[^\w -]+/g,'').trim().slice(0,40)+'.keyfall.json',{type:'application/json'});
   try{
@@ -114,25 +152,25 @@ function listenThrough(file){
     src.connect(tap).connect(ctx.destination);v.onerror=()=>{end();no(Error('format'))};
     v.onended=()=>{end();const x=new Float32Array(bits.length*4096);bits.forEach((b,i)=>x.set(b,i*4096));ok(x)};
     ctx.resume();v.play().catch(()=>{end();no(Error('format'))});
-    say('This one has to be played through once','Keep this screen open.');
+    say('Listening…','This one has to play through once. Keep this screen open.');
   });
 }
-const say=(a,b)=>{$('cv-title').textContent=a;$('cv-text').textContent=b},bar=x=>$('cv-bar').style.width=Math.round(x*100)+'%';
+const say=(a,b)=>{$('cv-title').textContent=a;$('cv-text').textContent=b},bar=x=>{const v=Math.round(x*100);$('cv-bar').style.width=v+'%';$('cv-bar').parentNode.setAttribute('aria-valuenow',v)};
 let pour=0;
 function drawWave(pcm){ // the real sound, drifting down and turning into notes
   const cv=$('wave'),g=cv.getContext('2d'),r=cv.getBoundingClientRect(),W=cv.width=r.width*2,H=cv.height=r.height*2,N=48,M=Math.max(N,Math.ceil(pcm.length/5000)),peaks=new Float32Array(M),hop=pcm.length/M;
   for(let i=0;i<M;i++)for(let j=i*hop|0;j<(i+1)*hop&&j<pcm.length;j+=7)peaks[i]=Math.max(peaks[i],Math.abs(pcm[j]));
   const top=peaks.reduce((a,b)=>Math.max(a,b),.01);cancelAnimationFrame(pour);
   const f=ts=>{pour=requestAnimationFrame(f);g.clearRect(0,0,W,H);const o=ts/160,w=W/N;
-    for(let i=0;i<N;i++){const p=peaks[(Math.floor(o)+i)%M]/top,x=(i-o%1)*w,h=Math.max(w*.6,p*H*.55),k=(ts/1500+i*.37)%1;g.globalAlpha=.9;g.fillStyle=i%3?'#4fe6cc':'#ff86bd';g.beginPath();g.roundRect(x,H*.3-h/2,w*.6,h,w*.3);g.fill();
-      if(p>.25){g.globalAlpha=(1-k)*.85;g.fillStyle='#ffcd6e';g.beginPath();g.roundRect(x,H*(.42+k*.55),w*.6,w*(.8+p*1.6),w*.3);g.fill()}}
+    for(let i=0;i<N;i++){const p=peaks[(Math.floor(o)+i)%M]/top,x=(i-o%1)*w,h=Math.max(w*.6,p*H*.55),k=(ts/1500+i*.37)%1;g.globalAlpha=.9;g.fillStyle=i%3?'#fbfaf6':'#46eaec';g.beginPath();g.rect(x,H*.36-h/2,w*.6,h);g.fill();
+      if(p>.25){g.globalAlpha=(1-k)*.85;g.fillStyle='#ff8d63';g.beginPath();g.rect(x,H*(.46+k*.5),w*.6,w*(.8+p*1.6));g.fill()}}
     g.globalAlpha=1};pour=requestAnimationFrame(f);
 }
 async function add(file){
-  const mine=++job;toy.stop();
+  const mine=++job;hero.stop();
   try{
     if(/json$/i.test(file.type)||/\.json$/i.test(file.name)){let o;try{o=JSON.parse(await file.text())}catch{throw Error('format')}return open(await keep(String(o?.title||'Shared song').slice(0,60),readSong(o)))}
-    show('convert');bar(0);say('Opening your sound','');awake(true);
+    song=null;show('convert');const cw=$('wave');cw.getContext('2d').clearRect(0,0,cw.width,cw.height);bar(0);say('Opening…','');awake(true);
     const pcm=await decode(file);if(job!==mine)return;
     if(pcm.length<44100)throw Error('quiet');
     drawWave(pcm);
@@ -142,22 +180,22 @@ async function add(file){
       worker.onerror=e=>{worker=null;no(Error(e.message||'worker'))};
       worker.onmessage=({data:m})=>{
         if(m.error)return no(Error(m.error));if(m.notes)return ok(m.notes);
-        if(m.stage==='load'){say('Getting the note finder ready',`${Math.round(m.done*27)} of 27 MB. This download only happens the first time.`);bar(m.done*.15)}
+        if(m.stage==='load'){say('Getting ready…',`${Math.round(m.done*27)} of 27 MB. This only downloads once.`);bar(m.done*.15)}
         else{began||=Date.now();const left=m.done>.05?(Date.now()-began)/m.done*(1-m.done)/1000:0;
-          say('Finding every note',left>3?`About ${minutes(left)} left. Keep this screen open.`:`Listening closely to ${minutes(secs)} of sound. Keep this screen open.`);bar(.15+m.done*.85)}
+          say('Finding notes…',left>3?`About ${minutes(left)} left. Keep this screen open.`:`Listening closely to ${minutes(secs)} of sound. Keep this screen open.`);bar(.15+m.done*.85)}
       };
       worker.postMessage(pcm,[pcm.buffer]);
     });
     if(job!==mine)return;
     open(await keep(file.name?.replace(/\.[^.]+$/,'').replace(/[_-]+/g,' ').slice(0,60)||'My recording',raw));
-    ask('Your song is ready',`Found ${song.notes.length} notes. Watch it once. If a note sounds wrong, pause and tap it to fix it.`,['Got it']);
+    ask('It’s ready',`Found ${song.notes.length} notes. Watch it once. If one sounds wrong, pause and tap it to fix it.`,['Got it']);
   }catch(e){
-    if(job!==mine)return;home();if(e.message==='stopped')return;
+    if(job!==mine)return;await route();if(e.message==='stopped')return;
     const why={quiet:'No clear piano notes in there. Try a louder clip where the piano stands out.',none:'This video was saved without any sound, so there is nothing to turn into notes. Screen recordings only keep the sound if it was playing out loud on the phone. Play the video near your phone and use the record button instead.',silent:'This video has a sound track, but it is completely silent. Play the video near your phone and use the record button instead.',cloud:'The phone could not open this file. If it is still in iCloud, open it in Photos once so it downloads, then add it again.',format:'The phone could not read the sound in this file. Screen record the video while it plays, then add that recording.'}[e.message];
-    ask('That did not work',why||(/download/.test(e.message)?`${e.message}. Check your connection and try again.`:'')||`The converter stopped (${e.message}). Close other apps and try a shorter clip.`,['OK']);
+    ask('That didn’t work',why||(/download/.test(e.message)?`${e.message}. Check your connection and try again.`:'')||`The converter stopped (${e.message}). Close other apps and try a shorter clip.`,['OK']);
   }finally{if(job===mine){cancelAnimationFrame(pour);awake(false)}}
 }
-$('cv-stop').onclick=()=>{job++;worker?.terminate();worker=null;cancelAnimationFrame(pour);awake(false);home()};
+$('cv-stop').onclick=()=>{job++;worker?.terminate();worker=null;cancelAnimationFrame(pour);awake(false);route()};
 
 // ---- microphone ----
 const MIC={audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}};
@@ -170,7 +208,7 @@ $('record').onclick=async()=>{
   audio();const st=await openMic();if(!st)return;
   const rec=new MediaRecorder(st),bits=[];rec.ondataavailable=e=>bits.push(e.data);
   const done=new Promise(r=>rec.onstop=r);rec.start(1000);awake(true);
-  const go=await ask('Recording','Play the song near your phone. Tap Done when it ends.',['Done','Cancel']);
+  const go=await ask('Recording…','Play the song near your phone. Tap Done when it ends.',['Done','Cancel']);
   rec.stop();await done;st.getTracks().forEach(t=>t.stop());session('playback');awake(false);
   if(go===0){const b=new Blob(bits,{type:rec.mimeType});b.name='My recording';add(b)}
 };
@@ -178,13 +216,13 @@ $('record').onclick=async()=>{
 // ---- lesson ----
 const lesson={
   async open(i){
-    audio();show('lesson');toy.stop();stage.size();awake(true);
+    audio();show('lesson');if(!this.tour)go(`#song/${song.id}/play`);hero.stop();stage.size();awake(true);
     this.full=addFingers(copy(song.notes));this.easy=addFingers(atLevel(copy(song.notes),song.level??0));
     this.steps=lessonSteps(this.easy);this.i=Math.min(i,this.steps.length-1);
-    $('say').textContent='Getting the piano ready';$('what').textContent=song.title;await samplesReady();
+    $('say').textContent='Tuning up…';$('what').textContent=song.title;await samplesReady();
     if($('lesson').hidden)return;
     const s=this.steps[this.i];
-    if(!s.watch&&!this.asked&&!this.tour){this.asked=true;this.useMic=await ask('How will you play?','With a real piano or keyboard, rest your phone on the stand so it can hear you.',['On my piano','On the screen'])===0}
+    if(!s.watch&&!this.asked&&!this.tour){this.asked=true;this.useMic=await ask('Where will you play?','On a real piano, rest your phone on the stand so it can hear you.',['My piano','This screen'])===0}
     this.play();
   },
   async play(){
@@ -193,39 +231,39 @@ const lesson={
     if(s.watch)this.deaf();
     if($('lesson').hidden)return;
     stage.load(s.watch?this.full:this.easy,s,!!this.stream);stage.start();stage.picked=null;$('fix').hidden=true;
-    $('what').textContent=s.title||'Watch and listen';$('prog').style.width='0';$('mic').hidden=!!s.watch;this.face();this.coach();
+    $('what').textContent=s.title||'Watch';$('prog').style.width='0';$('mic').hidden=!!s.watch;this.face();this.coach();
   },
   face(){
-    $('pp').setAttribute('d',stage.playing?'M8 5v14M16 5v14':'M8 5l11 7-11 7z');$('pause').ariaLabel=stage.playing?'Pause':'Play';
+    $('pause').innerHTML=icon(stage.playing?'pause':'play');$('pause').ariaLabel=stage.playing?'Pause':'Play';
     $('speed').textContent={.5:'½×',.6:'Slow',.75:'¾×',1:'1×'}[stage.speed];$('mic').classList.toggle('on',!!this.stream);
   },
   coach(){
     if(performance.now()<this.hold)return;let t;document.querySelector('.coach').classList.remove('no');
-    if(!stage.playing)t=this.s.watch?'Tap any falling note to fix it':'Paused';
-    else if(this.s.watch)t=stage.byHand[0].length&&stage.byHand[1].length?'Green is the right hand, pink is the left':'Watch which finger presses each key';
+    if(!stage.playing)t=this.s.watch?'Tap a note to fix it':'Paused';
+    else if(this.s.watch)t=stage.byHand[0].length&&stage.byHand[1].length?'Blue is right, orange is left':'Watch the fingers';
     else if(stage.waiting){
       const ns=stage.steps[stage.i].notes.filter(n=>!n.state).sort((a,b)=>a.p-b.p),names=ns.map(n=>noteName(n.p));
-      t=ns.length===1&&ns[0].f?`Press ${names[0]} with ${ns[0].h?'right':'left'} ${ns[0].f===1?'thumb':'finger '+ns[0].f}`:`Press ${names.slice(0,-1).join(', ')} and ${names.at(-1)} together`;
+      t=ns.length===1&&ns[0].f?`${names[0]}, ${ns[0].h?'right':'left'} ${ns[0].f===1?'thumb':'finger '+ns[0].f}`:`${names.join(' + ')} together`;
     }else t='Get ready';
     if($('say').textContent!==t)$('say').textContent=t;
   },
   wrong(p,want){
-    this.miss++;this.hold=performance.now()+1300;$('say').textContent=`That was ${noteName(p)}. Find the glowing ${noteName(want.find(n=>!n.state)?.p??want[0].p)}`;
+    this.miss++;this.hold=performance.now()+1300;$('say').textContent=`That was ${noteName(p)}. Find ${noteName(want.find(n=>!n.state)?.p??want[0].p)}`;
     const c=document.querySelector('.coach');c.classList.remove('no');void c.offsetWidth;c.classList.add('no');
   },
   async end(){
     const s=this.s,stars=this.miss<=1?3:this.miss<=4?2:1,last=this.i===this.steps.length-1;
     if(this.tour)return this.tour();
     const k=key(s.id);song.stars={...song.stars,[k]:Math.max(stars,song.stars?.[k]||0)};store.save(song);
-    if(s.watch){const a=await ask('Your turn','Now learn it in small parts. The notes stop and wait until you press the right key.',['Start','Watch again','Leave']);return a===0?this.next():a===1?this.play():this.leave()}
+    if(s.watch){const a=await ask('Your turn','Learn it in small parts. The notes wait until you press the right key.',['Start','Again','Leave']);return a===0?this.next():a===1?this.play():this.leave()}
     // after the whole song, point at the part that went worst
     const weak=s.whole&&stage.weak?.size?[...stage.weak].sort((a,b)=>b[1]-a[1])[0]:null,wi=weak?this.steps.findLastIndex(x=>x.part===weak[0]):-1;
-    const buttons=[last?'Finish':'Next',...(wi>0?[`Practise part ${weak[0]+1}`]:[]),'Again','Leave'];
-    const a=await ask(last?'You can play it!':stars===3?'Beautiful':stars===2?'Nicely done':'You got through it',this.miss?`${this.miss} wrong ${this.miss===1?'key':'keys'}. ${stars<3?'One more go will make it stick.':''}`:'Every key was right.',buttons,stars);
+    const buttons=[last?'Finish':'Next',...(wi>0?[`Practise ${weak[0]+1}`]:[]),'Again','Leave'];
+    const a=await ask(last?'You can play it':stars===3?'Beautiful':stars===2?'Nicely done':'Got through it',this.miss?`${this.miss} wrong ${this.miss===1?'key':'keys'}. ${stars<3?'One more go will make it stick.':''}`:'Every key was right.',buttons,stars);
     const b=buttons[a];if(b==='Next')this.next();else if(b==='Again')this.play();else if(b.startsWith('Practise')){this.i=wi;this.play()}else this.leave();
   },
   next(){this.i=Math.min(this.i+1,this.steps.length-1);return this.asked||this.tour?this.play():this.open(this.i)},
-  leave(){this.stop();song.id==='tutorial'?home():open(song)},
+  leave(){this.stop();song.id==='tutorial'?home():/play$/.test(location.hash)?back(()=>open(song)):open(song)},
   stop(){stage.stop();this.deaf();awake(false);hush();this.tour=null},
   async listen(){
     const st=await openMic();if(!st){this.useMic=false;return}
@@ -256,6 +294,7 @@ function pause(on=stage.playing){stage.playing=!on;if(on)hush();else{stage.picke
 $('pause').onclick=()=>{audio();pause()};
 $('quit').onclick=()=>lesson.leave();
 $('speed').onclick=()=>{const a=[.5,.75,1];stage.speed=a[(a.findIndex(x=>x>=stage.speed)+(a.includes(stage.speed)?1:0))%3];lesson.face()};
+$('hush').onclick=()=>{audio();quiet(store.pref('mute')!=='1')};
 $('mic').onclick=async()=>{lesson.asked=true;if(lesson.stream){lesson.useMic=false;lesson.deaf()}else{lesson.useMic=true;await lesson.listen()}stage.mute=!!lesson.stream;lesson.face()};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&!$('lesson').hidden&&stage.playing)pause(true);if(!document.hidden&&!$('lesson').hidden){lock=null;awake(true)}});
 
@@ -277,26 +316,28 @@ $('fix').onclick=e=>{
 };
 
 // ---- settings ----
-const quiet=on=>{store.pref('mute',on?'1':'');mute(on);for(const e of document.querySelectorAll('[data-sound]')){e.setAttribute('aria-pressed',String(!on));e.textContent=on?'Off':'On'}};
-mute(store.pref('mute')==='1');
-for(const b of document.querySelectorAll('.gear'))b.onclick=()=>{if(!$('lesson').hidden&&stage.playing)pause(true);quiet(store.pref('mute')==='1');$('test-say').textContent='You can hear the piano even when your iPhone is on silent. Use the volume buttons if it is quiet.';$('settings').showModal()};
-document.querySelector('[data-sound]').onclick=()=>quiet(store.pref('mute')!=='1');
-$('test').onclick=async()=>{quiet(false);await samplesReady();[60,64,67,72].forEach((p,i)=>setTimeout(()=>play(p,.8,1.4),i*160));setTimeout(()=>{$('test-say').textContent=state()==='running'?'Playing now. If you hear nothing, turn the volume up and check that Bluetooth headphones are not connected.':'The phone is holding the sound back. Close the app, open it again and tap Test sound.'},700)};
-$('settings-close').onclick=()=>$('settings').close();
+const quiet=on=>{store.pref('mute',on?'1':'');mute(on);$('sound').checked=!on;$('hush').innerHTML=icon(on?'mute':'sound');$('hush').setAttribute('aria-pressed',String(!on));$('hush').ariaLabel=on?'Turn sound on':'Turn sound off'};
+quiet(store.pref('mute')==='1');$('sound').onchange=()=>{audio();quiet(!$('sound').checked)};
+$('test').onclick=async()=>{quiet(false);await samplesReady();[60,64,67,72].forEach((p,i)=>setTimeout(()=>play(p,.8,1.4),i*160));setTimeout(()=>{$('test-say').textContent=state()==='running'?'Playing now. If you hear nothing, turn the volume up and check for Bluetooth headphones.':'Your phone is holding the sound back. Close the app, open it again and tap Test.'},700)};
+look.tone=+store.pref('tone')||0;look.numbers=store.pref('numbers')!=='0';
+$('numbers').checked=look.numbers;$('numbers').onchange=()=>{look.numbers=$('numbers').checked;store.pref('numbers',look.numbers?'1':'0')};
+$('tones').replaceChildren(...SKINS.map((t,i)=>{const e=document.createElement('input');e.type='radio';e.name='tone';e.checked=i===look.tone;e.ariaLabel=t.name;e.style.setProperty('--c',t.skin);e.onchange=()=>{look.tone=i;store.pref('tone',String(i))};return e}));
 
 // ---- first visit ----
 const TOUR={id:'tutorial',title:'Quick tour',level:0,notes:[60,62,64,62,60].map((p,i)=>({t:i*.8,d:.7,p,v:.7,h:1}))};
 async function tour(){
-  if(await ask('Welcome to Keyfall','Save or screen record a video you like, then add it here. The app listens to it and turns it into falling notes.',['Show me how','Skip'])===1)return store.pref('seen','1');
+  if(await ask('Welcome','Add a video you like. Keyfall listens to it, finds the notes and shows your hands how to play them.',['Show me','Skip'])===1)return store.pref('seen','1');
   store.pref('seen','1');song=structuredClone(TOUR);
   lesson.tour=async()=>{
-    const a=await ask('Your turn','The notes fall, then stop and wait for you. Tap the glowing key. It will not move on until you get it right.',['Try it','Leave']);if(a)return lesson.leave();
-    lesson.tour=async()=>{lesson.tour=null;await ask('That is how it works','Play on the screen, or on a real piano while your phone listens. Start with a song below, or add your own.',['Let me in']);lesson.leave()};
+    const a=await ask('Your turn','The notes fall, then wait for you. Tap the key that lights up.',['Try it','Leave']);if(a)return lesson.leave();
+    lesson.tour=async()=>{lesson.tour=null;await ask('That’s it','Play on the screen, or on a real piano while your phone listens.',['Done']);lesson.leave()};
     lesson.i=1;lesson.play();
   };
   lesson.open(0);
 }
 $('help').onclick=tour;
-sky($('sky'));
-home().then(()=>{if(!store.pref('seen'))tour()});
+// an app installed before this version draws under the status bar, whose text is white
+if(navigator.standalone&&parseFloat(getComputedStyle($('tabs')).getPropertyValue('--cut-top'))>0)document.body.classList.add('under');
+document.fonts?.load('700 20px "Shantell Sans"');
+route().then(()=>{if(!store.pref('seen'))tour()});
 if(new URLSearchParams(location.search).has('test'))window.kf={stage,lesson,add,get song(){return song}};

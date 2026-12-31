@@ -1,5 +1,5 @@
 // Turns a flat list of notes {t,d,p,v,h?} into something a beginner can play: hands, fingers, parts, lesson steps.
-export const LEVELS=['Melody','Add left hand','Every note'];
+export const LEVELS=['Melody','Both hands','All notes'];
 export const isBlack=p=>[1,3,6,8,10].includes(p%12);
 const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
 
