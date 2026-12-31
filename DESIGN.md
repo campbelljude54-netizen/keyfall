@@ -41,7 +41,8 @@ At least 44 tall, fully round ends. Main: Accent, white label, darker bottom edg
 - Notes: flat hand color, Ink outline, note letter at the bottom, finger number above it.
 - Keys: a little uneven, like a drawing. A key to press fills with its hand's color and breathes. Right: stays filled while held. Wrong: Red for a moment.
 - Hands: outlined, three joints a finger, creases, nails, flat shade on the right side, shadow on the keys, fading out at the wrist.
-- Layout: keyboard with hands is 40% of the screen, falling notes 60%. One key size per step, as large as the falling notes allow.
+- Layout: keys keep a real key's shape, about five times as long as wide, never above a third of the screen. The falling notes get the rest. One key size per step, as large as the notes allow; when hands are far apart the view follows the music.
+- A right key: a paper tick floats up from it.
 - Thumb: shorter, thicker, set low and hooked inward, nail toward the outside. Every finger carries its number; only the ones to press are colored.
 - Finger timing: exactly on the key when the note sounds, held until it ends, then travels. `tests/pose.test.mjs` checks this.
 - Motion: only the lesson and the home picture move. Honor reduced motion.

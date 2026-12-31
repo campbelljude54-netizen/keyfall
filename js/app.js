@@ -5,6 +5,8 @@ import {Detector} from './listen.js';
 import {audio,play,hush,session,samplesReady,mute,state} from './audio.js';
 import {sound} from './media.js';
 import * as store from './store.js';
+import {readMidi} from './midi.js';
+import {library} from './match.js';
 import {LEVELS,clean,splitHands,atLevel,addFingers,lessonSteps} from './arrange.js';
 
 const $=id=>document.getElementById(id),TABS=['home','songs','settings'],icon=(n,c='')=>`<svg class="i ${c}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
@@ -49,7 +51,7 @@ const starCount=s=>Object.entries(s.stars||{}).filter(([k])=>k.startsWith(`${s.l
 function row(s){
   const b=document.createElement('button'),c=document.createElement('canvas'),d=document.createElement('span'),t=document.createElement('b'),k=document.createElement('small'),n=starCount(s);
   b.className='card song';t.textContent=s.title;k.textContent=s.by||`Added ${ago(s.added).toLowerCase().replace(/^(\w+day)$/,m=>/yesterday|today/.test(m)?m:m[0].toUpperCase()+m.slice(1))}`;d.append(t,k);b.append(c,d);
-  const pill=document.createElement('span');pill.className='pill';pill.innerHTML=n?icon('star','on')+n:'Play';b.append(pill);b.onclick=()=>open(s);return b;
+  const pill=document.createElement('span');pill.className='pill';pill.innerHTML=n?icon('star','on')+n:'Play';b.append(pill);b.onclick=()=>s.piece?.notes?take(s):open(s);return b;
 }
 function fill(id,list){$(id).replaceChildren(...list.map(row));$(id).querySelectorAll('canvas').forEach((c,i)=>sketch(c,list[i].notes))}
 async function home(tab='home'){
@@ -80,17 +82,33 @@ async function route(){
 }
 onpopstate=()=>{if($('ask').open)$('ask').querySelector('.row').lastChild.click();route()};
 
+// ---- the library of real sheet music ----
+async function look4(){
+  const q=$('find').value.trim().toLowerCase();if(!q){$('found').replaceChildren();$('find-say').textContent='Real sheet music, note for note.';return}
+  let lib;try{lib=await library()}catch{$('find-say').textContent='The library did not load. Check your connection.';return}
+  if(q!==$('find').value.trim().toLowerCase())return;
+  const flat=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,''),words=flat(q).split(/\s+/),hits=lib.filter(p=>{const s=flat(p.title+' '+p.by);return words.every(w=>s.includes(w))});
+  $('find-say').textContent=hits.length?`${hits.length} of ${lib.length} pieces${hits.length>25?', first 25 shown':''}.`:'Not in the library. Add a video or a MIDI file of it instead.';
+  fill('found',hits.slice(0,25).map(p=>({title:p.title,by:p.by,notes:p.notes(),piece:p})));
+}
+let typing;$('find').oninput=()=>{clearTimeout(typing);typing=setTimeout(look4,220)};$('find').onfocus=()=>library().catch(()=>{});
+async function take({piece:p,notes}){ // a library piece becomes one of your songs the first time you open it
+  const had=songs.find(s=>s.piece===p.title+p.by+p.n);if(had)return open(had);
+  const s=await keep(p.title.slice(0,60).replace(/\b(op\.|no\.|BWV|KV|K\.) (?=\d)/gi,'$1\u00a0'),notes,{by:p.by,credit:p.credit,src:p.src,piece:p.title+p.by+p.n});songs.push(s);open(s);
+}
+
 // ---- song page ----
 const key=id=>`${song.level??0}:${id}`;
 function open(s){
-  if(!s.starter&&s.arr!==2){s.notes=splitHands(s.notes.map(({h,x,...n})=>n));s.arr=2;store.save(s)}
+  if(!s.starter&&!s.by&&s.arr!==2){s.notes=splitHands(s.notes.map(({h,x,...n})=>n));s.arr=2;store.save(s)}
   const same=song===s;song=s;show('song');go('#song/'+s.id);hero.stop();if(!same)$('song').scrollTop=0;title(s.title);
   $('del').hidden=!!s.starter;sketch($('cover'),s.notes);drawSong();
 }
 const title=t=>{const e=$('name');e.value=t;e.style.height='auto';e.style.height=e.scrollHeight+'px'};
 function drawSong(){
   const full=song.notes,lv=song.level??0,steps=lessonSteps(addFingers(atLevel(copy(full),lv))),n=full.at(-1);
-  $('facts').textContent=`${full.length} notes, ${minutes(n.t+n.d)}`;
+  $('facts').textContent=`${song.by?song.by+', ':''}${full.length} notes, ${minutes(n.t+n.d)}`;$('level-say').textContent=['Just the tune, one note at a time.','The tune with a simple left hand.','Everything, as it was played.'][lv];
+  $('credit').replaceChildren();if(song.credit){const a=document.createElement('a');a.textContent=song.credit;if(/^https:\/\/github\.com\//.test(song.src))a.href=song.src;a.target='_blank';a.rel='noopener';$('credit').append('Sheet music: ',a,'. Changed to fit this app.')}
   $('levels').replaceChildren(...LEVELS.map((l,i)=>{const b=document.createElement('button');b.textContent=l;b.ariaPressed=String(i===lv);b.onclick=()=>{song.level=i;store.save(song);drawSong()};return b}));
   const begun=steps.some(s=>song.stars?.[key(s.id)]),next=steps.findIndex(s=>!song.stars?.[key(s.id)]&&!(begun&&s.watch)),at=next<0?0:next;
   $('go').textContent=at===0?'Watch':next<0?'Replay':'Play';$('go').onclick=()=>lesson.open(at);
@@ -103,6 +121,7 @@ function drawSong(){
     return li;
   }));
 }
+$('name').onfocus=()=>setTimeout(()=>$('name').select());onresize=()=>{if(song&&!$('song').hidden){title($('name').value);sketch($('cover'),song.notes)}};
 $('name').oninput=()=>{const e=$('name');if(/\n/.test(e.value)){e.value=e.value.replace(/\n/g,'');e.blur()}title(e.value)};
 $('name').onchange=()=>{song.title=$('name').value.trim()||song.title;title(song.title);store.save(song)};
 document.querySelector('#song .back').onclick=()=>back(()=>{history.replaceState(null,'','#home');home()});
@@ -126,9 +145,9 @@ function readSong(o){ // files from friends are untrusted: keep only sane notes
   const ns=Array.isArray(o?.notes)?o.notes:[],num=x=>typeof x==='number'&&isFinite(x);
   return ns.filter(n=>n&&num(n.t)&&num(n.d)&&n.t>=0&&n.t<7200&&n.d>0&&n.d<60&&Number.isInteger(n.p)&&n.p>=21&&n.p<=108).slice(0,30000).map(n=>({t:n.t,d:n.d,p:n.p,v:num(n.v)?Math.min(1,Math.max(.1,n.v)):.7,...(n.h===0||n.h===1?{h:n.h}:{})}));
 }
-async function keep(title,raw){
+async function keep(title,raw,more={}){
   const notes=splitHands(clean(raw));if(notes.length<3)throw Error('quiet');
-  const s={id:crypto.randomUUID?.()||String(Date.now()+Math.random()),title,notes,level:0,arr:2,stars:{},added:Date.now()};
+  const s={id:crypto.randomUUID?.()||String(Date.now()+Math.random()),title,notes,level:0,arr:2,stars:{},added:Date.now(),...more};
   if(!await store.save(s))await ask('Heads up','This browser is not letting the app save, so this song will be gone when you close the page.',['OK']);
   return s;
 }
@@ -166,21 +185,24 @@ function drawWave(pcm){ // the real sound, drifting down and turning into notes
       if(p>.25){g.globalAlpha=(1-k)*.85;g.fillStyle='#ff8d63';g.beginPath();g.rect(x,H*(.46+k*.5),w*.6,w*(.8+p*1.6));g.fill()}}
     g.globalAlpha=1};pour=requestAnimationFrame(f);
 }
+const named=f=>f.name?.replace(/\.[^.]+$/,'').replace(/[_-]+/g,' ').slice(0,60)||'My recording';
 async function add(file){
   const mine=++job;hero.stop();
   try{
     if(/json$/i.test(file.type)||/\.json$/i.test(file.name)){let o;try{o=JSON.parse(await file.text())}catch{throw Error('format')}return open(await keep(String(o?.title||'Shared song').slice(0,60),readSong(o)))}
+    if(/\.midi?$/i.test(file.name)||/midi/i.test(file.type)){let ns;try{ns=readMidi(await file.arrayBuffer())}catch{throw Error('midi')}return open(await keep(named(file),readSong({notes:ns})))}
     song=null;show('convert');const cw=$('wave');cw.getContext('2d').clearRect(0,0,cw.width,cw.height);bar(0);say('Opening…','');awake(true);
     const all=await decode(file),pcm=all[0];if(job!==mine)return;
     if(pcm.length<44100)throw Error('quiet');
     drawWave(pcm);
     const secs=pcm.length/44100;let began=0;
     worker||=new Worker(new URL('./worker.js',import.meta.url),{type:'module'});
-    const {notes:raw,gaps}=await new Promise((ok,no)=>{
+    const {notes:raw,gaps,match,sound:tape}=await new Promise((ok,no)=>{
       worker.onerror=e=>{worker=null;no(Error(e.message||'worker'))};
       worker.onmessage=({data:m})=>{
         if(m.error)return no(Error(m.error));if(m.notes)return ok(m);
         if(m.stage==='load'){say('Getting ready…',`${Math.round(m.done*27)} of 27 MB. This only downloads once.`);bar(m.done*.15)}
+        else if(m.stage==='name')say('Naming the song…','Comparing it with real sheet music.');
         else if(m.stage==='choose'){say('Finding the music…','This video has two sound tracks. Checking which one has the song.');bar(.15)}
         else{began||=Date.now();const left=m.done>.05?(Date.now()-began)/m.done*(1-m.done)/1000:0;
           say('Finding notes…',left>3?`About ${minutes(left)} left. Keep this screen open.`:`Listening closely to ${minutes(secs)} of sound. Keep this screen open.`);bar(.15+m.done*.85)}
@@ -188,12 +210,16 @@ async function add(file){
       worker.postMessage(all,[...new Set(all.map(x=>x.buffer))]);
     });
     if(job!==mine)return;
-    open(await keep(file.name?.replace(/\.[^.]+$/,'').replace(/[_-]+/g,' ').slice(0,60)||'My recording',raw));
+    // the listener names the song; the person decides, because an arrangement can differ from the print
+    let real=null;if(match&&await ask(`Is it ${match.title}?`,`By ${match.by}. ${Math.round(match.fit*100)}% of what I heard is in its sheet music. I can use the real notes instead. That adds ${match.added} I could not hear and drops ${match.dropped} that are not in the music.`,['Use the real notes','Keep what you heard'])===0)real=match;if(job!==mine)return;
+    const made=await keep(real?real.title.slice(0,60):named(file),real?real.notes:raw,real?{by:real.by,credit:real.credit,src:real.src}:{});
+    if(tape&&await store.keepSound(made.id,tape)){made.tape=true;store.save(made)}
+    if(job!==mine)return;open(made);if(real)return ask('The real notes are in',`${made.notes.length} notes, straight from the sheet music, at the speed of your recording.`,['Got it']);
     const hole=gaps.quiet+gaps.missed,bad=hole>Math.max(6,secs*.12);
-    ask(bad?'Some parts are missing':'It’s ready',bad?(gaps.quiet>=gaps.missed?`The sound in this video cuts out for about ${minutes(gaps.quiet)}, so there is nothing to hear in those parts. A newer recording, or the Record button next to the playing song, will fill them in.`:`For about ${minutes(gaps.missed)} there is sound, but no clear piano. A recording where the piano is louder will work better.`):`Found ${song.notes.length} notes. Watch it once. If one sounds wrong, pause and tap it to fix it.`,['Got it']);
+    ask(bad?'Some parts are missing':'It’s ready',bad?(gaps.quiet>=gaps.missed?`The sound in this video cuts out for about ${minutes(gaps.quiet)}, so there is nothing to hear in those parts. A newer recording, or the Record button next to the playing song, will fill them in.`:`For about ${minutes(gaps.missed)} there is sound, but no clear piano. A recording where the piano is louder will work better.`):`Found ${song.notes.length} notes. I could not match it to sheet music, so these are the notes I heard. Watch it with Original on to compare. Pause to fix a note, or tap a key to add one.`,['Got it']);
   }catch(e){
     if(job!==mine)return;await route();if(e.message==='stopped')return;
-    const why={quiet:'No clear piano notes in there. Try a louder clip where the piano stands out.',none:'This video was saved without any sound, so there is nothing to turn into notes. Screen recordings only keep the sound if it was playing out loud on the phone. Play the video near your phone and use the record button instead.',silent:'This video has a sound track, but it is completely silent. Play the video near your phone and use the record button instead.',cloud:'The phone could not open this file. If it is still in iCloud, open it in Photos once so it downloads, then add it again.',format:'The phone could not read the sound in this file. Screen record the video while it plays, then add that recording.'}[e.message];
+    const why={quiet:'No clear piano notes in there. Try a louder clip where the piano stands out.',none:'This video was saved without any sound, so there is nothing to turn into notes. Screen recordings only keep the sound if it was playing out loud on the phone. Play the video near your phone and use the record button instead.',silent:'This video has a sound track, but it is completely silent. Play the video near your phone and use the record button instead.',cloud:'The phone could not open this file. If it is still in iCloud, open it in Photos once so it downloads, then add it again.',midi:'That MIDI file could not be read. It may be damaged.',format:'The phone could not read the sound in this file. Screen record the video while it plays, then add that recording.'}[e.message];
     ask('That didn’t work',why||(/download/.test(e.message)?`${e.message}. Check your connection and try again.`:'')||`The converter stopped (${e.message}). Close other apps and try a shorter clip.`,['OK']);
   }finally{if(job===mine){cancelAnimationFrame(pour);awake(false)}}
 }
@@ -218,12 +244,12 @@ $('record').onclick=async()=>{
 // ---- lesson ----
 const lesson={
   async open(i){
-    audio();show('lesson');if(!this.tour)go(`#song/${song.id}/play`);hero.stop();stage.size();awake(true);
+    audio();for(const x of ['fix','orig','skip'])$(x).hidden=true;show('lesson');if(!this.tour)go(`#song/${song.id}/play`);hero.stop();stage.size();awake(true);
     this.full=addFingers(copy(song.notes));this.easy=addFingers(atLevel(copy(song.notes),song.level??0));
     this.shown=new Set();this.steps=lessonSteps(this.easy);this.i=Math.min(i,this.steps.length-1);
     $('say').textContent='Tuning up…';$('what').textContent=song.title;await samplesReady();
     if($('lesson').hidden)return;
-    const s=this.steps[this.i];
+    const s=this.steps[this.i];$('say').textContent=s.title||'Watch';
     if(!s.watch&&!this.asked&&!this.tour){this.asked=true;this.useMic=await ask('Where will you play?','On a real piano, rest your phone on the stand so it can hear you.',['My piano','This screen'])===0}
     this.play();
   },
@@ -234,15 +260,18 @@ const lesson={
     if($('lesson').hidden)return;
     const demo=this.demo=!s.watch&&!s.whole&&!song.stars?.[key(s.id)]&&!this.shown.has(this.i)&&!this.tour;if(demo)this.shown.add(this.i);
     stage.load(this.easy,demo?{...s,watch:true,speed:.75}:s,!!this.stream);if(demo)stage.mute=false;stage.start();document.body.classList.remove('paused');stage.picked=null;$('fix').hidden=true;
-    $('what').textContent=stage.kw<23&&innerWidth<innerHeight?'Turn sideways for bigger keys':s.title||'Watch';$('prog').style.width='0';$('mic').hidden=!!s.watch;$('skip').hidden=!demo;this.face();this.coach();
+    $('prog').style.width='0';$('mic').hidden=!!s.watch;$('skip').hidden=!demo;this.unclear=0;this.lost=new Set();
+    $('orig').hidden=!song.tape||!(s.watch||demo);tape.stop();if(this.orig&&!$('orig').hidden)await tape.start();this.face();this.coach();
   },
   face(){
     $('pause').innerHTML=icon(stage.playing?'pause':'play');$('pause').ariaLabel=stage.playing?'Pause':'Play';
-    $('speed').textContent={.5:'½×',.6:'Slow',.75:'¾×',1:'1×'}[stage.speed];$('mic').classList.toggle('on',!!this.stream);
+    $('orig').setAttribute('aria-pressed',String(tape.on));$('speed').textContent={.5:'½×',.6:'Slow',.75:'¾×',1:'1×'}[stage.speed];$('mic').classList.toggle('on',!!this.stream);
   },
   coach(){
+    if($('ask').open){$('say').textContent='';return}
+    const what=stage.kw<30&&innerWidth<innerHeight?'Turn sideways for bigger keys':this.s.title||'Watch';if($('what').textContent!==what)$('what').textContent=what;
     if(performance.now()<this.hold)return;let t;document.querySelector('.coach').classList.remove('no');
-    if(!stage.playing)t=this.s.watch?'Tap a note to fix it':'Paused';
+    if(!stage.playing)t=this.s.watch||this.demo?'Tap a note or a key':'Paused';
     else if(this.demo)t='Watch first';
     else if(this.s.watch)t=stage.byHand[0].length&&stage.byHand[1].length?'Blue is right, orange is left':'Watch the fingers';
     else if(stage.waiting){
@@ -252,24 +281,24 @@ const lesson={
     if($('say').textContent!==t)$('say').textContent=t;
   },
   wrong(p,want){
-    this.miss++;this.hold=performance.now()+1300;$('say').textContent=`That was ${noteName(p)}. Find ${noteName(want.find(n=>!n.state)?.p??want[0].p)}`;
+    this.miss++;for(const n of want)if(!n.state)this.lost.add(noteName(n.p));this.hold=performance.now()+1300;$('say').textContent=`That was ${noteName(p)}. Find ${noteName(want.find(n=>!n.state)?.p??want[0].p)}`;
     const c=document.querySelector('.coach');c.classList.remove('no');void c.offsetWidth;c.classList.add('no');
   },
   async end(){
     if(this.demo)return this.play();
-    const s=this.s,stars=this.miss<=1?3:this.miss<=4?2:1,last=this.i===this.steps.length-1;
+    const s=this.s,stars=!this.miss?3:this.miss<=3?2:1,last=this.i===this.steps.length-1;
     if(this.tour)return this.tour();
     const k=key(s.id);song.stars={...song.stars,[k]:Math.max(stars,song.stars?.[k]||0)};store.save(song);
     if(s.watch){const a=await ask('Your turn','Learn it in small parts. The notes wait until you press the right key.',['Start','Again','Leave']);return a===0?this.next():a===1?this.play():this.leave()}
     // after the whole song, point at the part that went worst
     const weak=s.whole&&stage.weak?.size?[...stage.weak].sort((a,b)=>b[1]-a[1])[0]:null,wi=weak?this.steps.findLastIndex(x=>x.part===weak[0]):-1;
     const next=last?'Finish':'Next',fix=wi>0?[`Practise ${weak[0]+1}`]:[],buttons=stars===1?[...fix,'Again',next,'Leave']:[next,...fix,'Again','Leave'];
-    const a=await ask(last?'You can play it':stars===3?'Beautiful':stars===2?'Nicely done':'Got through it',this.miss?`${this.miss} wrong ${this.miss===1?'key':'keys'}. ${stars<3?'Go again until it feels easy.':''}`:'Every key was right.',buttons,stars);
+    const a=await ask(last?'You can play it':stars===3?'Beautiful':stars===2?'Nicely done':'Got through it',`${s.title} is done. `+(this.miss?`${this.miss} wrong ${this.miss===1?'key':'keys'}, when it was time for ${[...this.lost].slice(0,4).join(', ')}.${stars<3?' Go again until it feels easy.':''}`:'Every key was right.'),buttons,stars);
     const b=buttons[a];if(b==='Next')this.next();else if(b==='Again')this.play();else if(b.startsWith('Practise')){this.i=wi;this.play()}else this.leave();
   },
   next(){this.i=Math.min(this.i+1,this.steps.length-1);return this.asked||this.tour?this.play():this.open(this.i)},
   leave(){this.stop();song.id==='tutorial'?home():/play$/.test(location.hash)?back(()=>open(song)):open(song)},
-  stop(){stage.stop();this.deaf();awake(false);hush();this.tour=null},
+  stop(){stage.stop();tape.stop();this.deaf();awake(false);hush();this.tour=null},
   async listen(){
     const st=await openMic();if(!st){this.useMic=false;return}
     const ctx=audio();this.stream=st;this.src=ctx.createMediaStreamSource(st);this.an=ctx.createAnalyser();this.an.fftSize=16384;this.src.connect(this.an);
@@ -283,25 +312,45 @@ const lesson={
     const r=this.det.push(this.buf,performance.now(),want?.length?want:[60]);
     $('level').style.height=Math.min(100,Math.sqrt(this.det.level)*220)+'%';
     if(!want?.length)return this.det.hits.clear();
-    if(r.ok)for(const p of want)stage.hit(p);else if(r.wrong)stage.hit(r.wrong);
+    if(this.at!==stage.i){this.at=stage.i;this.unclear=0}if(r.unclear)this.unclear++;
+    // a strike the phone cannot make out must never leave anyone stuck: the second one counts
+    if(r.ok||this.unclear>1){this.unclear=0;for(const p of want)stage.hit(p)}else if(r.wrong)stage.hit(r.wrong);
   }
 };
+// The recording the song came from, playing in step with the falling notes. It leads and the notes follow.
+const tape={
+  on:false,
+  async start(){
+    if(this.id!==song.id){const b=await store.sound(song.id);if(!b)return $('orig').hidden=true;this.el||=new Audio();if(this.url)URL.revokeObjectURL(this.url);this.el.src=this.url=URL.createObjectURL(b);this.id=song.id}
+    this.on=true;stage.mute=true;this.step();
+  },
+  stop(){this.on=false;this.el?.pause()},
+  step(){
+    if(!this.on)return;const el=this.el,run=stage.playing&&!stage.ended&&stage.now>=0&&stage.now<stage.finish+.4;el.muted=store.pref('mute')==='1';
+    if(!run)return el.pause();
+    if(el.playbackRate!==stage.speed)el.playbackRate=stage.speed;
+    if(el.paused){if(this.wait)return;this.wait=true;el.currentTime=stage.now;el.play().catch(()=>{this.stop();lesson.orig=false;stage.mute=false;lesson.face()}).finally(()=>this.wait=false)}
+    else if(!el.seeking&&Math.abs(el.currentTime-stage.now)>.04)Math.abs(el.currentTime-stage.now)<1?stage.now=el.currentTime:el.currentTime=stage.now;
+  }
+};
+const adding=()=>!stage.playing&&(lesson.s?.watch||lesson.demo)&&!lesson.tour;
 const stage=new Stage($('stage'),{
-  onKey(p){audio();if(!lesson.stream)play(p,.75,1);const r=stage.hit(p);if(r===null)stage.flash.set(p,{at:performance.now(),rgb:'190,220,255'})},
+  onKey(p){audio();if(adding()){lesson.add=p;stage.picked=null;play(p,.7,1);stage.flash.set(p,{at:performance.now(),rgb:'190,220,255'});$('fix').className='add';$('fix').hidden=false;$('fixname').textContent=noteName(p);return}if(!lesson.stream)play(p,.75,1);const r=stage.hit(p);if(r===null)stage.flash.set(p,{at:performance.now(),rgb:'190,220,255'})},
   onHit(i,n){$('prog').style.width=i/n*100+'%'},
   onHint(p){if(!lesson.stream)play(p,.45,1)},
   onWrong(p,want){lesson.wrong(p,want);if(lesson.s.whole){const x=lesson.steps.find(s=>s.part!==undefined&&want[0].t>=s.from-.001&&want[0].t<s.to-.001);if(x){stage.weak||=new Map();stage.weak.set(x.part,(stage.weak.get(x.part)||0)+1)}}},
   onEnd(){lesson.end()},
-  onPick(n){if(stage.playing||!lesson.s.watch&&!lesson.demo||!n)return;stage.picked=n;play(n.p,.7,1);$('fix').hidden=false;$('fixname').textContent=noteName(n.p)}
+  onPick(n){if(stage.playing||!lesson.s.watch&&!lesson.demo||!n)return;stage.picked=n;$('fix').className='';play(n.p,.7,1);$('fix').hidden=false;$('fixname').textContent=noteName(n.p)}
 });
 setInterval(()=>{if(!$('lesson').hidden&&stage.raf&&lesson.s){lesson.coach();if(lesson.s.watch)$('prog').style.width=Math.max(0,Math.min(1,stage.now/stage.finish))*100+'%'}},120);
-(function ear(){requestAnimationFrame(ear);lesson.hear()})();
+(function ear(){requestAnimationFrame(ear);lesson.hear();tape.step()})();
 function pause(on=stage.playing){stage.playing=!on;if(on)hush();else{stage.picked=null;$('fix').hidden=true}lesson.hold=0;document.body.classList.toggle('paused',!stage.playing);lesson.face();lesson.coach()}
 $('pause').onclick=()=>{audio();pause()};
 $('redo').onclick=()=>{audio();hush();lesson.play()};
 $('skip').onclick=()=>{audio();hush();stage.ended=true;lesson.play()};
 $('quit').onclick=()=>lesson.leave();
 $('speed').onclick=()=>{const a=[.5,.75,1];stage.speed=a[(a.findIndex(x=>x>=stage.speed)+(a.includes(stage.speed)?1:0))%3];lesson.face()};
+$('orig').onclick=async()=>{audio();lesson.orig=!tape.on;if(tape.on){tape.stop();stage.mute=false}else{hush();await tape.start();if(!stage.playing)pause()}lesson.face()};
 $('hush').onclick=()=>{audio();quiet(store.pref('mute')!=='1')};
 $('mic').onclick=async()=>{lesson.asked=true;if(lesson.stream){lesson.useMic=false;lesson.deaf()}else{lesson.useMic=true;await lesson.listen()}stage.mute=!!lesson.stream;lesson.face()};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&!$('lesson').hidden&&stage.playing)pause(true);if(!document.hidden&&!$('lesson').hidden){lock=null;awake(true)}});
@@ -309,18 +358,20 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&!$('lesson
 // fixing notes while the song is paused
 let undo=[];
 $('fix').onclick=e=>{
-  const k=e.target.dataset.fix,n=stage.picked;if(!k||k!=='undo'&&!n)return;
+  const k=e.target.dataset.fix,n=stage.picked;if(!k||k!=='undo'&&k!=='add'&&!n)return;
+  const near=(t,p)=>song.notes.reduce((a,b)=>Math.abs(b.t-t)*12+Math.abs(b.p-p)<Math.abs(a.t-t)*12+Math.abs(a.p-p)?b:a);
   if(k==='undo'){if(!undo.length)return;song.notes=undo.pop()}
+  else if(k==='add'){const t=Math.max(0,stage.now),p=lesson.add;undo=[...undo.slice(-30),song.notes];song.notes=[...song.notes,{t,d:.4,p,v:.7,h:near(t,p).h}].sort((a,b)=>a.t-b.t||a.p-b.p)}
   else{
     undo=[...undo.slice(-30),song.notes];const p=n.p+ +k;if(k!=='x'&&(p<21||p>108))return undo.pop();
     if(k==='x'&&song.notes.length<=3)return undo.pop();
     song.notes=k==='x'?song.notes.filter(x=>x!==n.o):song.notes.map(x=>x===n.o?{...x,p}:x);if(k!=='x')play(p,.7,1);
   }
-  if(!song.starter)song.notes=splitHands(song.notes.map(({h,x,...n})=>n));
-  store.save(song);const now=stage.now,t=n?.t,want=k==='x'||k==='undo'?null:n.p+ +k;
+  if(!song.starter&&!song.by)song.notes=splitHands(song.notes.map(({h,x,...n})=>n));
+  store.save(song);const now=stage.now,t=n?.t,want=k==='x'||k==='undo'||k==='add'?null:n.p+ +k;
   lesson.full=addFingers(copy(song.notes));lesson.easy=addFingers(atLevel(copy(song.notes),song.level??0));lesson.steps=lessonSteps(lesson.easy);
-  stage.load(lesson.easy,lesson.demo?{...lesson.s,watch:true}:lesson.s);stage.seek(now);stage.playing=false;
-  stage.picked=want===null?null:stage.notes.find(x=>x.p===want&&x.t===t)||null;$('fixname').textContent=stage.picked?noteName(want):'Fixed';
+  stage.load(lesson.easy,lesson.demo?{...lesson.s,watch:true}:lesson.s);stage.seek(now);stage.playing=false;if(tape.on)stage.mute=true;
+  stage.picked=want===null?null:stage.notes.find(x=>x.p===want&&x.t===t)||null;$('fixname').textContent=stage.picked?noteName(want):k==='add'?'Added':'Fixed';$('fix').className=stage.picked?'':'done';
 };
 
 // ---- settings ----
@@ -349,4 +400,4 @@ $('help').onclick=tour;
 if(navigator.standalone&&parseFloat(getComputedStyle($('tabs')).getPropertyValue('--cut-top'))>0)document.body.classList.add('under');
 document.fonts?.load('700 20px "Shantell Sans"');
 route().then(()=>{if(!store.pref('seen'))tour()});
-if(new URLSearchParams(location.search).has('test'))window.kf={stage,lesson,add,get song(){return song}};
+if(new URLSearchParams(location.search).has('test'))window.kf={stage,tape,lesson,add,get song(){return song}};

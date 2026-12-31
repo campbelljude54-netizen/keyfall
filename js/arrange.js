@@ -148,6 +148,6 @@ export function lessonSteps(notes){
     if(!both)return add('n',has(1)?'Right hand':'Left hand',null);
     if(has(1))add('r','Right hand',1);if(has(0))add('l','Left hand',0);if(has(0)&&has(1))add('b','Both hands',null);
   });
-  if(ps.length>1||both)out.push(...[[.5,'Slow'],[.75,'Faster'],[1,'Full speed']].map(([speed,name],i)=>({id:'w'+i,whole:true,name,title:`Whole song: ${name.toLowerCase()}`,hand:null,speed})));
+  if(ps.length>1||both)out.push(...[[.5,'Slow'],[.75,'¾ speed'],[1,'Full speed']].map(([speed,name],i)=>({id:'w'+i,whole:true,name,title:`Whole song: ${name.toLowerCase()}`,hand:null,speed})));
   return out;
 }

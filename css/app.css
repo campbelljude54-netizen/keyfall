@@ -58,6 +58,11 @@ button.card:active{background:#f6f2ea;box-shadow:none}
 .song b,.empty b{display:block;font-size:17px;line-height:21px;overflow-wrap:anywhere}
 .pill{display:inline-flex;align-items:center;gap:4px;min-height:34px;padding:0 14px;border-radius:17px;background:var(--soft);font-weight:600;font-size:15px;flex:none}
 .pill .i{width:15px;height:15px;color:var(--accent)}
+#level-say,#find-say,#credit{margin:10px 4px 0}#credit a{color:inherit}
+.find{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 16px;border-radius:24px;background:var(--card);box-shadow:var(--shadow);color:var(--second)}
+.find:focus-within{outline:2px solid var(--accent)}
+.find input{flex:1;min-width:0;min-height:48px;border:0;outline:0;background:none;color:var(--text);font-size:17px;-webkit-user-select:text;user-select:text;appearance:none}
+#found{margin-top:12px}
 .empty{align-items:center;gap:12px;padding-left:16px}
 
 #tabs{position:fixed;inset:auto 0 0;display:flex;justify-content:center;gap:4px;padding:6px calc(var(--r) + 12px) calc(max(var(--b) - 8px,8px)) calc(var(--l) + 12px);background:var(--card);box-shadow:0 -4px 20px rgba(60,40,20,.06);--cut-top:env(safe-area-inset-top,0px)}
@@ -75,7 +80,7 @@ button.card:active{background:#f6f2ea;box-shadow:none}
 .part{align-items:center;flex-wrap:wrap;gap:8px 12px;padding-left:16px}
 .part>b{font-size:17px;margin-right:auto}
 .part>div{display:flex;gap:6px;flex-wrap:wrap}
-.part button{padding:0 15px;font-size:15px;flex-direction:column;gap:1px;line-height:17px}
+.part button{padding:0 15px;font-size:15px}
 .part button span{display:flex}
 .part button .i{width:10px;height:10px;color:var(--accent)}
 
@@ -105,7 +110,8 @@ button.card:active{background:#f6f2ea;box-shadow:none}
 .hud button{position:relative;overflow:hidden;flex:none;width:44px;height:44px;border-radius:50%;background:var(--raised);display:grid;place-items:center;font-size:15px;font-weight:600;text-align:center}
 .hud button:active{background:#1a1820}
 .hud .wide{width:auto;min-width:44px;padding:0 13px;border-radius:22px}
-.hud #skip{background:var(--accent)}.hud #skip:active{background:var(--accent-down)}
+#skip{position:absolute;top:14px;left:50%;translate:-50% 0;z-index:1}
+#orig{display:flex;gap:6px}#orig[hidden]{display:none}#orig[aria-pressed=true]{background:var(--accent)}
 .coach{flex:1}
 .coach small{color:#aaa5b5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .coach span{display:block;font:700 19px/23px var(--serif);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -120,6 +126,7 @@ button.card:active{background:#f6f2ea;box-shadow:none}
 #fix{position:absolute;left:12px;right:12px;top:12px;max-width:520px;margin:auto;display:flex;align-items:center;gap:6px;padding:8px 8px 8px 16px;border-radius:18px;background:var(--card);color:var(--text);box-shadow:var(--shadow)}
 #fix span{margin-right:auto;font-weight:700}
 #fix button{min-height:44px;padding:0 12px;border-radius:22px;background:var(--soft);font-weight:600;font-size:15px}
+#fix.done [data-fix]:not([data-fix=undo]),#fix.add [data-fix]:not([data-fix=add]):not([data-fix=undo]),#fix:not(.add) [data-fix=add]{display:none}
 #fix button:active{background:var(--soft-down)}
 @media(orientation:landscape) and (max-height:520px){
   .hud{flex-wrap:nowrap;padding-bottom:7px}.tools{display:flex;order:0;width:auto}
@@ -130,6 +137,7 @@ dialog{border:0;margin:auto auto calc(var(--b) + 12px);width:min(calc(100vw - 24
 dialog[open]{animation:up .24s cubic-bezier(.2,.8,.2,1)}
 @keyframes up{from{translate:0 40px;opacity:0}}
 dialog::backdrop{background:rgba(20,16,14,.5)}
+dialog h2,.song b{text-wrap:balance}
 dialog h2{font-size:26px;line-height:30px;margin:0 0 6px}
 dialog p{color:var(--second);white-space:pre-line}dialog p:empty{display:none}
 dialog .row{display:grid;gap:8px;margin-top:20px}

@@ -18,7 +18,7 @@ function puff(rgb){
 export class Stage{
   constructor(canvas,{onKey=()=>{},onHit=()=>{},onWrong=()=>{},onEnd=()=>{},onPick=()=>{},onHint=()=>{}}={}){
     Object.assign(this,{cv:canvas,g:canvas.getContext('2d'),onKey,onHit,onWrong,onEnd,onPick,onHint});
-    this.notes=[];this.mist=[];this.stars=[...Array(46)].map((_,i)=>[(i*.618034)%1,(i*.754878+.13)%1,i%9?.7+(i*7%5)*.22:2.6,i]);this.down=new Map();this.flash=new Map();this.plans=[];this.now=0;this.speed=1;this.playing=false;this.w0=whiteOf(60);this.n=10;
+    this.notes=this.framed=[];this.ticks=[];this.mist=[];this.stars=[...Array(46)].map((_,i)=>[(i*.618034)%1,(i*.754878+.13)%1,i%9?.7+(i*7%5)*.22:2.6,i]);this.down=new Map();this.flash=new Map();this.plans=[];this.now=0;this.speed=1;this.playing=false;this.w0=whiteOf(60);this.n=10;
     new ResizeObserver(()=>this.size()).observe(canvas);this.size();
     canvas.addEventListener('pointerdown',e=>{
       const r=canvas.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,p=this.keyAt(x,y);
@@ -33,20 +33,22 @@ export class Stage{
     const r=this.cv.getBoundingClientRect(),d=Math.min(2.5,devicePixelRatio||1);if(!r.width)return;
     this.dpr=d;this.W=r.width;this.H=r.height;this.cv.width=r.width*d;this.cv.height=r.height*d;this.g.setTransform(d,0,0,d,0,0);this.layout();
   }
-  // the keyboard with its hands is 40% of the screen, the falling notes are the rest
+  // One key size for the whole step: as big as it can be while the next notes still fit. The view slides when it must.
+  // Keys keep the shape of real ones (about five times as long as wide), and the falling notes get the rest of the screen.
   layout(){
-    if(!this.W)return;
-    const all=this.cv.closest('.screen')?.id==='lesson'?this.cv.closest('.screen').clientHeight:this.H;
-    this.kh=all*.335;this.apron=all*.065;this.top=this.H-this.kh-this.apron;this.pps=this.top/(this.W>this.H?1.9:2.7);this.zoom();
+    if(!this.W)return;const wide=this.W>this.H;this.ahead=wide?1.9:2.7;this.zoom();
+    const s=this.cv.closest('.screen'),all=s?.id==='lesson'?s.clientHeight:this.H;
+    this.kh=Math.min(this.kw*5,all*(wide?.36:.32));this.apron=Math.min(this.kw*1.5,all*.08);this.top=this.H-this.kh-this.apron;this.pps=this.top/this.ahead;
   }
-  // One key size for the whole step: as big as it can be while everything that is falling still fits. The view slides when it must.
   zoom(){
-    const ns=this.notes,least=this.W>this.H?15:9.5;let need=least;this.ahead=this.top/this.pps;
-    for(let i=0,j=0;i<ns.length;i++){j=Math.max(i,j);while(j+1<ns.length&&ns[j+1].t<=ns[i].t+this.ahead*.8)j++;let a=1e9,b=0;for(let k=i;k<=j;k++){const x=keyX(ns[k].p);a=Math.min(a,x);b=Math.max(b,x)}need=Math.max(need,b-a+2.6)}
-    this.n=Math.min(52,need);this.kw=this.W/this.n;this.slide(0,true);
+    const ns=this.framed,wide=this.W>this.H,least=wide?18:9.5;let need=least;
+    for(let i=0,j=0;i<ns.length;i++){j=Math.max(i,j);while(j+1<ns.length&&ns[j+1].t<=ns[i].t+this.ahead*.5)j++;let a=1e9,b=0;for(let k=i;k<=j;k++){const x=keyX(ns[k].p);a=Math.min(a,x);b=Math.max(b,x)}need=Math.max(need,b-a+2.6)}
+    // Hands far apart would make tiny keys, so past this size the view follows the music instead. Notes played together always fit.
+    let span=0;for(let i=0;i<ns.length;i++){let a=1e9,b=0;for(let j=i;j<ns.length&&ns[j].t<ns[i].t+.25;j++){const x=keyX(ns[j].p);a=Math.min(a,x);b=Math.max(b,x)}span=Math.max(span,b-a+2.6)}
+    this.n=Math.min(52,need,Math.max(span,wide?26:14));this.kw=this.W/this.n;this.slide(0,true);
   }
   slide(dt,now){
-    let a=1e9,b=-1e9;for(const n of this.notes){if(n.t+n.d<this.now||n.state===2)continue;if(n.t>this.now+this.ahead*.85&&b>0)break;const x=keyX(n.p);a=Math.min(a,x-1.3);b=Math.max(b,x+1.3)}
+    let a=1e9,b=-1e9;for(const n of this.framed){if(n.t<this.now-.15||n.state===2)continue;if(n.t>this.now+this.ahead*.55&&b>0)break;const x=keyX(n.p),l=Math.min(a,x-1.3),r=Math.max(b,x+1.3);if(b>0&&r-l>this.n+.01)break;a=l;b=r}
     if(b<0)return;
     if(now)this.aim=(a+b-this.n)/2;else if(b-a<this.n+.01){if(a<this.aim)this.aim=a;if(b>this.aim+this.n)this.aim=b-this.n}else this.aim=(a+b-this.n)/2;
     this.aim=Math.max(whiteOf(21),Math.min(whiteOf(108)+1-this.n,this.aim));
@@ -67,13 +69,14 @@ export class Stage{
   load(notes,step,mute=false){
     const inside=n=>step.from===undefined||n.t>=step.from-.001&&n.t<step.to-.001;
     this.notes=notes.filter(inside).map(n=>({...n,src:n,mine:!step.watch&&!n.x&&(step.hand==null||n.h===step.hand),state:0}));
+    this.framed=step.hand==null?this.notes:this.notes.filter(n=>n.h===step.hand); // learning one hand: only its keys need to fit
     this.steps=clusters(this.notes.filter(n=>n.mine)).map(c=>({t:c.t,notes:c.notes}));
     this.byHand=[0,1].map(h=>clusters(this.notes.filter(n=>n.h===h&&n.f&&(step.watch||n.mine))));
     this.plans=this.byHand.map((cs,h)=>plan(cs,h?1:-1));
     this.mute=mute;this.watching=!!step.watch;this.speed=step.speed;this.i=0;this.waiting=false;this.begin=this.notes[0]?.t||0;this.now=this.begin-1.6;this.finish=Math.max(0,...this.notes.map(n=>n.t+n.d));
-    this.zoom();this.playing=true;this.ended=false;this.mist=[];
+    this.layout();this.playing=true;this.ended=false;this.mist=[];this.ticks=[];
   }
-  seek(t){this.now=Math.max(this.begin-1.6,Math.min(this.finish,t));for(const n of this.notes)n.state=n.t<this.now?2:0;this.ended=false}
+  seek(t){this.now=Math.max(this.begin-1.6,Math.min(this.finish,t));for(const n of this.notes)n.state=n.t<this.now?2:0;this.ended=false;this.slide(0,true)}
   want(){const s=this.steps?.[this.i];return s&&(this.waiting||s.t-this.now<.45*this.speed)?s.notes.filter(n=>!n.state).map(n=>n.p):null}
   // the player pressed p (screen key or real piano)
   hit(p,octaveOk=false){
@@ -84,7 +87,7 @@ export class Stage{
     if(s.notes.every(n=>n.state)){this.i++;this.waiting=false;this.now=Math.max(this.now,s.t);this.onHit(this.i,this.steps.length)}
     return true;
   }
-  land(n){n.state=1;n.at=performance.now();this.flash.set(n.p,{at:n.at,rgb:HAND[n.h].rgb,hold:n.d/this.speed*1000});this.fog(this.x(n.p),this.top,HAND[n.h].rgb,calm.matches?4:13)}
+  land(n){n.state=1;n.at=performance.now();if(n.mine)this.ticks.push(n);this.flash.set(n.p,{at:n.at,rgb:HAND[n.h].rgb,hold:n.d/this.speed*1000});this.fog(this.x(n.p),this.top,HAND[n.h].rgb,calm.matches?4:13)}
   fog(x,y,rgb,k){
     const s=Math.max(12,this.kw*.8);
     for(let i=0;i<k&&this.mist.length<200;i++)this.mist.push({x:x+(Math.random()-.5)*s,y:y-Math.random()*8,vx:(Math.random()-.5)*46,vy:-18-Math.random()*50,r:s*(.5+Math.random()*.7),age:0,max:.28+Math.random()*.22,rgb});
@@ -109,6 +112,12 @@ export class Stage{
     this.drawNotes(ts);
     this.keys(ts);
     for(const h of [0,1])this.hand(h,dt,ts);
+    this.praise(ts);
+  }
+  praise(ts){ // a tick floats up from every key the player gets right
+    const {g}=this,r=Math.max(11,Math.min(17,this.kw*.42));this.ticks=this.ticks.filter(n=>ts-n.at<650);g.lineCap=g.lineJoin='round';
+    for(const n of this.ticks){const k=(ts-n.at)/650,x=this.x(n.p),y=this.top-r*1.6-(calm.matches?0:k*34);g.globalAlpha=Math.min(1,(1-k)*2.5);g.fillStyle=PAPER;g.strokeStyle=INK;g.lineWidth=2;g.beginPath();g.arc(x,y,r,0,7);g.fill();g.stroke();g.lineWidth=r*.26;g.beginPath();g.moveTo(x-r*.42,y+r*.02);g.lineTo(x-r*.1,y+r*.34);g.lineTo(x+r*.45,y-r*.34);g.stroke()}
+    g.globalAlpha=1;g.lineCap='butt';
   }
   drawMist(dt){
     const {g}=this;
@@ -133,7 +142,7 @@ export class Stage{
       g.strokeStyle=this.picked===n?PAPER:INK;g.lineWidth=this.picked===n?lw*1.6:lw;g.stroke();
       const z=Math.min(24,w*.72,Math.max(11,h*.98));let side=false;
       if(w>=11&&h>=z*.9){
-        g.fillStyle=INK;g.font=`700 ${noteName(n.p).length>1?z*.78:z}px ${FONT}`;g.fillText(noteName(n.p),x+w/2,b-Math.max(3,Math.min(7,(h-z*.7)/2)));
+        g.fillStyle=INK;g.font=`700 ${noteName(n.p).length>1?Math.min(z*.78,w*.56):z}px ${FONT}`;g.fillText(noteName(n.p),x+w/2,b-Math.max(3,Math.min(7,(h-z*.7)/2)));
         if(look.numbers&&n.f&&h>z*2.5&&z>10){const c=b-z*1.62-4;g.beginPath();g.arc(x+w/2,c,z*.47,0,7);g.fill();g.fillStyle=C.c;g.font=`800 ${z*.7}px ${FONT}`;g.fillText(n.f,x+w/2,c+z*.25)}
         else if(look.numbers&&n.f&&kw>13)side=true;
       }else side=look.numbers&&n.f&&kw>13;

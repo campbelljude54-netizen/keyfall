@@ -19,7 +19,8 @@ export function run(audio,steps){ // returns times at which each step was accept
 const T={};const tally=(k,good,info)=>{(T[k]||=[0,0,[]])[good?0:1]++;if(!good)T[k][2].push(info)};
 const phone={hp:150};
 const only=process.argv[2];
-if(only!=='chords')for(let p=33+(only|0);p<=93;p+=only===undefined?1:4){
+// 0 to 3: a quarter of the keys each, for running side by side. edges: only the hardest keys, lowest and highest.
+if(only!=='chords')for(let p=33+(only|0);p<=93;p+=only>=0?4:1){if(only==='edges'&&p>50&&p<86)continue;
   for(const v of [.12,.7])tally('right note heard '+v,run(mix([[.6,p,v]],1.6,phone),[[p]]).ok.length===1,p);
   for(const o of [-12,-2,-1,1,2,12,7,-7,4])if(p+o>=30&&p+o<=96)tally('wrong key rejected '+(Math.abs(o)===12?'octave':'other'),run(mix([[.6,p+o,.5]],1.6,phone),[[p]]).ok.length===0,p+':'+o);
   tally('repeat = one strike one step',run(mix([[.6,p,.5]],2.2,phone),[[p],[p]]).ok.length===1,p);

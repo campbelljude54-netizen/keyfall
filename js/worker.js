@@ -1,5 +1,7 @@
 import * as ort from '../vendor/ort.wasm.min.mjs';
 import {transcribe} from './transcribe.js';
+import {clean} from './arrange.js';
+import {library,name,real} from './match.js';
 const url=p=>new URL('../'+p,import.meta.url).href;
 ort.env.wasm.numThreads=1;ort.env.wasm.wasmPaths=url('vendor/');
 const FILES=[['backbone','models/backbone.onnx',25.6],['scorer','models/scorer.onnx',.3],['heads','models/heads.onnx',1.7]];
@@ -33,7 +35,16 @@ function gaps(x,notes){
   const run=(ok,least)=>{let t=0,r=0;const a=e.findIndex(v=>v>loud*.1);let b=e.length-1;while(b>a&&e[b]<loud*.1)b--;for(let i=a;i<=b+1;i++){if(i<=b&&ok(i))r++;else{if(r>=least)t+=r;r=0}}return t/2};
   return {quiet:run(i=>e[i]<loud*.04,4),missed:run(i=>!on[i]&&e[i]>loud*.2,8)};
 }
+// The recording itself, half the rate and 16 bit, so it can play along with the falling notes.
+function wav(x){
+  const n=x.length>>1,b=new DataView(new ArrayBuffer(44+n*2)),w=(o,s)=>[...s].forEach((c,i)=>b.setUint8(o+i,c.charCodeAt(0)));let top=.05;for(let i=0;i<x.length;i+=3)top=Math.max(top,Math.abs(x[i]));
+  w(0,'RIFF');b.setUint32(4,36+n*2,true);w(8,'WAVEfmt ');b.setUint32(16,16,true);b.setUint16(20,1,true);b.setUint16(22,1,true);b.setUint32(24,FS/2,true);b.setUint32(28,FS,true);b.setUint16(32,2,true);b.setUint16(34,16,true);w(36,'data');b.setUint32(40,n*2,true);
+  for(let i=0;i<n;i++)b.setInt16(44+i*2,Math.max(-1,Math.min(1,(x[2*i]+x[2*i+1])/2/top*.9))*32767,true);return new Blob([b],{type:'audio/wav'});
+}
 onmessage=async({data})=>{
-  try{const m=await load(),x=await choose(m,data),notes=await transcribe(ort,m,x,done=>postMessage({stage:'listen',done}));postMessage({notes,gaps:gaps(x,notes),secs:x.length/FS})}
+  try{const m=await load(),x=await choose(m,data),notes=await transcribe(ort,m,x,done=>postMessage({stage:'listen',done}));
+    postMessage({stage:'name'});let match=null;
+    try{const heard=clean(notes),lib=await library(),r=name(heard,lib);if(r){const {title,by,credit,src}=r.piece;match={title,by,credit,src,fit:r.fit,...real(heard,r,x.length/FS)}}}catch(e){console.info('No song library: '+e.message)}
+    postMessage({notes,match,gaps:gaps(x,notes),secs:x.length/FS,sound:wav(x)})}
   catch(e){postMessage({error:String(e?.message||e)})}
 };
