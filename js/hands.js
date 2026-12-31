@@ -46,8 +46,9 @@ export function drawHand(out,{tips,palm,s,u,tone,color,bottom,top,numbers,dpr,W,
     const q=[lerp(p[0],r[0],.42)+s*u*a*.1,lerp(p[1],r[1],.5)-u*.1],j1=lerp(.5,.62,fold+t.press*.12),j2=lerp(.76,.84,fold+t.press*.2);
     return {t,j1,j2,...limb(p,q,r,[[0,w0*u],[j1-.2,w1*.96*u],[j1,w1*u*1.03],[(j1+j2)/2,w2*u*.99],[j2,w2*u*1.02],[1,w3*u]])};
   });
-  const th=tips[0],tp=P(-1.02,-1.75),tr=[th.x,th.y],away=s*(P(-1.36,0)[0]-th.x)/u,under=away<.12;
-  const thumb={t:th,j1:.52,j2:.8,...limb(tp,[lerp(tp[0],tr[0],.62)-s*u*(under?.1:.42),lerp(tp[1],tr[1],.42)],tr,[[0,u*.62],[.3,u*.5],[.52,u*.41],[.66,u*.36],[.8,u*.37],[1,u*.3]],.52)};
+  // the thumb is its own shape: shorter, thicker, set low on the side of the hand and hooked back toward the fingers
+  const th=tips[0],tp=P(-.98,-2.1),tr=[th.x,th.y],away=s*(P(-1.36,0)[0]-th.x)/u,under=away<-.1,out1=under?.12:Math.max(.18,.62-away*.16);
+  const thumb={t:th,j1:.5,j2:.76,...limb(tp,[lerp(tp[0],tr[0],.7)-s*u*out1,lerp(tp[1],tr[1],.5)],tr,[[0,u*.74],[.28,u*.6],[.5,u*.52],[.64,u*.43],[.78,u*.5],[.9,u*.47],[1,u*.37]],.5)};
   const back=new Path2D(),B=(...a)=>back.bezierCurveTo(...P(a[0],a[1]),...P(a[2],a[3]),...P(a[4],a[5]));
   back.moveTo(...P(-1.8,-.35));B(-1.75,.05,-1.5,.12,-1.2,.0);B(-.6,.3,.3,.35,.9,.02);B(1.3,-.1,1.62,-.25,1.74,-.55);
   B(1.86,-1.3,1.78,-2.1,1.5,-2.9);B(1.32,-3.5,1.26,-4.2,1.26,-5.4);back.lineTo(...P(-1.1,-5.4));B(-1.12,-4,-1.35,-3.4,-1.62,-2.7);B(-1.98,-1.9,-1.92,-1,-1.8,-.35);back.closePath();
@@ -62,7 +63,7 @@ export function drawHand(out,{tips,palm,s,u,tone,color,bottom,top,numbers,dpr,W,
     g.lineWidth=lw*.7;g.globalAlpha=.62;const a=l.at(l.j1),b=l.at(l.j2);crease(g,a,.62,l.t.f===1?u*.1:u*.16);if(l.t.f>1&&u>15){const c=l.at(Math.max(0,l.j1-.06));crease(g,c,.38,u*.12)}crease(g,b,.6,u*.13);
     // nail
     const e=l.at(1),k=l.at(1-1/16),dx=e.x-k.x,dy=e.y-k.y,n=Math.hypot(dx,dy)||1,an=Math.atan2(dy,dx)+Math.PI/2;
-    g.globalAlpha=1;g.beginPath();g.ellipse(e.x+dx/n*e.w*.28,e.y+dy/n*e.w*.28,e.w*.52,e.w*.68,an,0,7);g.fillStyle=l.t.use?color:'rgba(255,248,240,.5)';g.fill();g.globalAlpha=.75;g.stroke();g.globalAlpha=1;
+    const tb=l.t.f===1,ox=tb?-s*e.w*.34:0;g.globalAlpha=1;g.beginPath();g.ellipse(e.x+dx/n*e.w*.28+ox,e.y+dy/n*e.w*.28+(tb?e.w*.1:0),e.w*(tb?.5:.52),e.w*(tb?.82:.68),an+(tb?-s*.12:0),0,7);g.fillStyle=l.t.use?color:'rgba(255,248,240,.5)';g.fill();g.globalAlpha=.75;g.stroke();g.globalAlpha=1;
   };
   g.strokeStyle=INK;g.lineWidth=lw*2.3;
   if(under){g.stroke(thumb.shape);g.fillStyle=T.skin;g.fill(thumb.shape);shade(thumb);detail(thumb)}
@@ -77,9 +78,13 @@ export function drawHand(out,{tips,palm,s,u,tone,color,bottom,top,numbers,dpr,W,
   g.lineWidth=lw*.75;g.strokeStyle=INK;
   for(const l of long){const m=l.at(.12);g.globalAlpha=.5;crease(g,{...m,x:m.x,y:m.y},.42,u*.13);}
   g.globalAlpha=1;
-  if(numbers&&u>13)for(const l of [thumb,...long])if(l.t.use){const m=l.at((l.j1+l.j2)/2),z=u*.27;g.fillStyle=color;g.strokeStyle=INK;g.lineWidth=lw*.8;g.beginPath();g.arc(m.x,m.y,z*1.12,0,7);g.fill();g.stroke();g.fillStyle=INK;g.font=`800 ${z*1.6}px "Shantell Sans",sans-serif`;g.textAlign='center';g.textBaseline='middle';g.fillText(l.t.f,m.x,m.y+z*.1);g.textBaseline='alphabetic'}
+  if(numbers&&u>13)for(const l of [thumb,...long]){
+    const m=l.at((l.j1+l.j2)/2),z=u*(l.t.f===1?.33:.28);g.font=`800 ${z*1.6}px "Shantell Sans",sans-serif`;g.textAlign='center';g.textBaseline='middle';
+    if(l.t.use){g.fillStyle=color;g.strokeStyle=INK;g.lineWidth=lw*.8;g.beginPath();g.arc(m.x,m.y,z*1.12,0,7);g.fill();g.stroke()}
+    g.globalAlpha=l.t.use?1:.55;g.fillStyle=INK;g.fillText(l.t.f,m.x,m.y+z*.1);g.globalAlpha=1;g.textBaseline='alphabetic';
+  }
   // fade out at the wrist
-  const fy=Math.min(palm.y+u*.9,bottom-u*1.3),f=g.createLinearGradient(0,fy,0,Math.min(palm.y+u*2.9,bottom));f.addColorStop(0,'rgba(0,0,0,0)');f.addColorStop(1,'#000');g.globalCompositeOperation='destination-out';g.fillStyle=f;if(fade)g.fillRect(x0,fy,wd,ht);g.globalCompositeOperation='source-over';
+  const fy=Math.max(palm.y+u*.2,bottom-u*1.1),f=g.createLinearGradient(0,fy,0,Math.max(fy+u*.8,bottom));f.addColorStop(0,'rgba(0,0,0,0)');f.addColorStop(1,'#000');g.globalCompositeOperation='destination-out';g.fillStyle=f;if(fade)g.fillRect(x0,fy,wd,ht);g.globalCompositeOperation='source-over';
   // shadow on the keys, then the hand
   out.save();out.beginPath();out.rect(0,top,W,bottom-top);out.clip();out.globalAlpha=.3;out.translate(u*.42,u*.12);out.fillStyle='#000';for(const p of [...parts,thumb.shape])out.fill(p);out.restore();
   out.drawImage(layer,0,0,pw,ph,x0,y0,pw/dpr,ph/dpr);

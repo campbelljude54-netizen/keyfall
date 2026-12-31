@@ -2,12 +2,13 @@
 import {clusters,isBlack} from './arrange.js';
 import {play} from './audio.js';
 import {drawHand,spread} from './hands.js';
-export const HAND=[{c:'#ff8d63',rgb:'255,141,99'},{c:'#46eaec',rgb:'70,234,236'}],look={tone:0,numbers:true};
+import {plan,pose,whiteOf,keyX} from './pose.js';
+export const HAND=[{c:'#ff8d63',rgb:'255,141,99'},{c:'#46eaec',rgb:'70,234,236'}],look={tone:0,numbers:true,names:true};
 const INK='#1b1a1f',PAPER='#fbfaf6',RED='255,77,87',FONT='"Shantell Sans",sans-serif',NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 const wob=(p,k)=>Math.sin(p*12.9+k*78.2)*.9; // the same small unevenness every time, so lines look drawn
 export const noteName=p=>NAMES[p%12];
 const calm=matchMedia('(prefers-reduced-motion: reduce)');
-const whiteOf=p=>Math.floor(p/12)*7+[0,0,1,1,2,3,3,4,4,5,5,6][p%12],pitchOfWhite=w=>Math.floor(w/7)*12+[0,2,4,5,7,9,11][((w%7)+7)%7];
+const pitchOfWhite=w=>Math.floor(w/7)*12+[0,2,4,5,7,9,11][((w%7)+7)%7];
 const puffs={};
 function puff(rgb){
   if(puffs[rgb])return puffs[rgb];
@@ -15,9 +16,9 @@ function puff(rgb){
   r.addColorStop(0,`rgba(${rgb},.75)`);r.addColorStop(.4,`rgba(${rgb},.26)`);r.addColorStop(1,`rgba(${rgb},0)`);g.fillStyle=r;g.fillRect(0,0,64,64);return puffs[rgb]=c;
 }
 export class Stage{
-  constructor(canvas,{onKey=()=>{},onHit=()=>{},onWrong=()=>{},onEnd=()=>{},onPick=()=>{}}={}){
-    Object.assign(this,{cv:canvas,g:canvas.getContext('2d'),onKey,onHit,onWrong,onEnd,onPick});
-    this.notes=[];this.mist=[];this.stars=[...Array(46)].map((_,i)=>[(i*.618034)%1,(i*.754878+.13)%1,i%9?.7+(i*7%5)*.22:2.6,i]);this.down=new Map();this.flash=new Map();this.hands=[null,null];this.now=0;this.speed=1;this.playing=false;this.lo=60;this.hi=76;
+  constructor(canvas,{onKey=()=>{},onHit=()=>{},onWrong=()=>{},onEnd=()=>{},onPick=()=>{},onHint=()=>{}}={}){
+    Object.assign(this,{cv:canvas,g:canvas.getContext('2d'),onKey,onHit,onWrong,onEnd,onPick,onHint});
+    this.notes=[];this.mist=[];this.stars=[...Array(46)].map((_,i)=>[(i*.618034)%1,(i*.754878+.13)%1,i%9?.7+(i*7%5)*.22:2.6,i]);this.down=new Map();this.flash=new Map();this.plans=[];this.now=0;this.speed=1;this.playing=false;this.w0=whiteOf(60);this.n=10;
     new ResizeObserver(()=>this.size()).observe(canvas);this.size();
     canvas.addEventListener('pointerdown',e=>{
       const r=canvas.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,p=this.keyAt(x,y);
@@ -32,24 +33,31 @@ export class Stage{
     const r=this.cv.getBoundingClientRect(),d=Math.min(2.5,devicePixelRatio||1);if(!r.width)return;
     this.dpr=d;this.W=r.width;this.H=r.height;this.cv.width=r.width*d;this.cv.height=r.height*d;this.g.setTransform(d,0,0,d,0,0);this.layout();
   }
+  // the keyboard with its hands is 40% of the screen, the falling notes are the rest
   layout(){
     if(!this.W)return;
-    const n=whiteOf(this.hi)-whiteOf(this.lo)+1;this.kw=this.W/n;this.w0=whiteOf(this.lo);
-    this.kh=Math.min(this.H*(this.W>this.H?.31:.25),this.kw*5.3);this.apron=Math.min(this.H*.2,this.kw*3.3);this.top=this.H-this.kh-this.apron;
-    this.pps=this.top/(this.W>this.H?2:3.4);this.hands=[null,null];
+    const all=this.cv.closest('.screen')?.id==='lesson'?this.cv.closest('.screen').clientHeight:this.H;
+    this.kh=all*.335;this.apron=all*.065;this.top=this.H-this.kh-this.apron;this.pps=this.top/(this.W>this.H?1.9:2.7);this.zoom();
   }
-  // show only the keys this song needs, at least two octaves
-  range(notes){
-    let a=Math.min(...notes.map(n=>n.p)),b=Math.max(...notes.map(n=>n.p));a=pitchOfWhite(whiteOf(a)-1);b=pitchOfWhite(whiteOf(b)+(isBlack(b)?2:1));
-    const least=this.W>this.H?17:11;while(whiteOf(b)-whiteOf(a)+1<least){b=pitchOfWhite(whiteOf(b)+1);if(whiteOf(b)-whiteOf(a)+1<least)a=pitchOfWhite(whiteOf(a)-1)}
-    this.lo=Math.max(21,a);this.hi=Math.min(108,b);this.layout();
+  // One key size for the whole step: as big as it can be while everything that is falling still fits. The view slides when it must.
+  zoom(){
+    const ns=this.notes,least=this.W>this.H?15:9.5;let need=least;this.ahead=this.top/this.pps;
+    for(let i=0,j=0;i<ns.length;i++){j=Math.max(i,j);while(j+1<ns.length&&ns[j+1].t<=ns[i].t+this.ahead*.8)j++;let a=1e9,b=0;for(let k=i;k<=j;k++){const x=keyX(ns[k].p);a=Math.min(a,x);b=Math.max(b,x)}need=Math.max(need,b-a+2.6)}
+    this.n=Math.min(52,need);this.kw=this.W/this.n;this.slide(0,true);
   }
-  x(p){const w=(whiteOf(p)-this.w0)*this.kw;return isBlack(p)?w+this.kw:w+this.kw/2}
+  slide(dt,now){
+    let a=1e9,b=-1e9;for(const n of this.notes){if(n.t+n.d<this.now||n.state===2)continue;if(n.t>this.now+this.ahead*.85&&b>0)break;const x=keyX(n.p);a=Math.min(a,x-1.3);b=Math.max(b,x+1.3)}
+    if(b<0)return;
+    if(now)this.aim=(a+b-this.n)/2;else if(b-a<this.n+.01){if(a<this.aim)this.aim=a;if(b>this.aim+this.n)this.aim=b-this.n}else this.aim=(a+b-this.n)/2;
+    this.aim=Math.max(whiteOf(21),Math.min(whiteOf(108)+1-this.n,this.aim));
+    this.w0=now||calm.matches?this.aim:this.w0+(this.aim-this.w0)*(1-Math.exp(-dt*5));
+  }
+  x(p){return (keyX(p)-this.w0)*this.kw}
   keyAt(x,y){
     if(y<this.top||y>this.top+this.kh)return null;
-    const w=this.w0+Math.floor(x/this.kw),p=pitchOfWhite(w);
+    const p=pitchOfWhite(Math.floor(this.w0+x/this.kw));
     if(y<this.top+this.kh*.62)for(const q of [p-1,p+1])if(isBlack(q)&&Math.abs(x-this.x(q))<this.kw*.32)return q;
-    return p>=this.lo&&p<=this.hi?p:null;
+    return p>=21&&p<=108?p:null;
   }
   noteAt(x,y){
     return this.notes.find(n=>{const b=this.y(n.t),t=this.y(n.t+n.d);return Math.abs(x-this.x(n.p))<Math.max(16,this.kw/2)&&y<b+10&&y>t-10})||null;
@@ -60,9 +68,10 @@ export class Stage{
     const inside=n=>step.from===undefined||n.t>=step.from-.001&&n.t<step.to-.001;
     this.notes=notes.filter(inside).map(n=>({...n,src:n,mine:!step.watch&&!n.x&&(step.hand==null||n.h===step.hand),state:0}));
     this.steps=clusters(this.notes.filter(n=>n.mine)).map(c=>({t:c.t,notes:c.notes}));
-    this.byHand=[0,1].map(h=>clusters(this.notes.filter(n=>n.h===h&&n.f&&(step.watch||n.mine))).map(c=>({...c,end:Math.max(...c.notes.map(n=>n.t+n.d))})));
-    this.mute=mute;this.speed=step.speed;this.i=0;this.waiting=false;this.begin=this.notes[0]?.t||0;this.now=this.begin-1.6;this.finish=Math.max(0,...this.notes.map(n=>n.t+n.d));
-    this.range(this.notes.length?this.notes:notes);this.playing=true;this.ended=false;this.mist=[];
+    this.byHand=[0,1].map(h=>clusters(this.notes.filter(n=>n.h===h&&n.f&&(step.watch||n.mine))));
+    this.plans=this.byHand.map((cs,h)=>plan(cs,h?1:-1));
+    this.mute=mute;this.watching=!!step.watch;this.speed=step.speed;this.i=0;this.waiting=false;this.begin=this.notes[0]?.t||0;this.now=this.begin-1.6;this.finish=Math.max(0,...this.notes.map(n=>n.t+n.d));
+    this.zoom();this.playing=true;this.ended=false;this.mist=[];
   }
   seek(t){this.now=Math.max(this.begin-1.6,Math.min(this.finish,t));for(const n of this.notes)n.state=n.t<this.now?2:0;this.ended=false}
   want(){const s=this.steps?.[this.i];return s&&(this.waiting||s.t-this.now<.45*this.speed)?s.notes.filter(n=>!n.state).map(n=>n.p):null}
@@ -84,11 +93,12 @@ export class Stage{
     this.raf=requestAnimationFrame(this.tick);const dt=Math.min(.05,(ts-this.last)/1000);this.last=ts;
     if(this.playing&&!this.ended){
       const s=this.steps[this.i];
-      if(!this.waiting){this.now+=dt*this.speed;if(s&&this.now>=s.t){this.now=s.t;this.waiting=true}}
+      if(!this.waiting){this.now+=dt*this.speed;if(s&&this.now>=s.t){this.now=s.t;this.waiting=true;this.since=ts}}
+      else if(ts-this.since>4000){this.since=ts+3000;for(const n of s.notes)if(!n.state)this.onHint(n.p)} // stuck? let them hear it
       for(const n of this.notes)if(!n.state&&!n.mine&&n.t<=this.now){this.land(n);if(!this.mute)play(n.p,n.v,n.d/this.speed)}
       if(!s&&this.now>this.finish+.5){this.ended=true;this.onEnd()}
     }
-    this.draw(dt,ts);
+    this.slide(dt);this.draw(dt,ts);
   }
   draw(dt,ts){
     const {g,W,H,top}=this;if(!W)return;g.fillStyle='#121016';g.fillRect(0,0,W,H);
@@ -133,7 +143,7 @@ export class Stage{
     g.restore();g.globalAlpha=1;
   }
   keys(ts){
-    const {g,top,kh,kw}=this,wanted=new Map(this.waiting?this.steps[this.i].notes.filter(n=>!n.state).map(n=>[n.p,HAND[n.h].rgb]):[]),pulse=calm.matches?1:.5+.5*Math.sin(ts/230),lw=Math.max(1.2,Math.min(3,kw*.075));
+    const {g,top,kh,kw}=this,ahead=new Map(!this.watching&&this.playing&&this.steps?.[this.i+(this.waiting?1:0)]?this.steps[this.i+(this.waiting?1:0)].notes.map(n=>[n.p,HAND[n.h].c]):[]),wanted=new Map(this.waiting?this.steps[this.i].notes.filter(n=>!n.state).map(n=>[n.p,HAND[n.h].rgb]):[]),pulse=calm.matches?1:.5+.5*Math.sin(ts/230),lw=Math.max(1.2,Math.min(3,kw*.075));
     const tint=p=>{ // [rgb, strength]
       if(wanted.has(p))return [wanted.get(p),.45+.55*pulse];
       const f=this.flash.get(p);if(f){const a=ts-f.at,k=f.hold?(a<f.hold?1:1-(a-f.hold)/180):1-a/420;if(k>0)return [f.rgb,k];this.flash.delete(p)}
@@ -146,41 +156,24 @@ export class Stage{
       g.fillStyle=black?INK:PAPER;g.fill();if(G){g.fillStyle=`rgba(${G[0]},${G[1]})`;g.fill()}
       g.strokeStyle=INK;g.lineWidth=lw;g.stroke();
       if(black){g.strokeStyle='rgba(251,250,246,.2)';g.lineWidth=Math.max(1,lw*.5);g.beginPath();g.moveTo(x+w*.24,top+h*.08);g.lineTo(x+w*.22,top+h*.8);g.stroke()}
-      else if(kw>15&&p%12===0){g.fillStyle='#5b5762';g.font=`600 ${Math.min(17,kw*.42)}px ${FONT}`;g.textAlign='center';g.fillText('C'+(p/12-1),x+w/2,top+h-Math.max(6,kh*.045))}
+      else if(kw>15&&(p%12===0||look.names&&kw>20)){g.fillStyle=p%12?'#8d8894':'#37343d';g.font=`600 ${Math.min(19,kw*.44)}px ${FONT}`;g.textAlign='center';g.fillText(p%12?noteName(p):'C'+(p/12-1),x+w/2,top+h-Math.max(6,kh*.035))}
+      // the key after this one, so the next move is never a surprise
+      if(ahead.has(p)&&!wanted.has(p)){const y=black?top+h*.62:top+h*.7,q=Math.max(3,w*.17);g.fillStyle=ahead.get(p);g.strokeStyle=INK;g.lineWidth=lw*.8;g.beginPath();g.arc(x+w/2,y,q,0,7);g.fill();g.stroke()}
     };
-    for(let p=this.lo;p<=this.hi;p++)if(!isBlack(p))key(p,false);
-    for(let p=this.lo;p<=this.hi;p++)if(isBlack(p))key(p,true);
+    const lo=Math.max(21,pitchOfWhite(Math.floor(this.w0))-1),hi=Math.min(108,pitchOfWhite(Math.ceil(this.w0+this.n))+1);
+    for(let p=lo;p<=hi;p++)if(!isBlack(p))key(p,false);
+    for(let p=lo;p<=hi;p++)if(isBlack(p))key(p,true);
   }
   // ---- hands ----
   hand(h,dt,ts){
-    const cs=this.byHand?.[h];if(!cs?.length)return;
-    let k=0;while(k+1<cs.length&&cs[k+1].t-this.now<=Math.min(.32*this.speed+.06,(cs[k+1].t-cs[k].t)*.45))k++;
-    let c=cs[k];if(c.end<this.now&&cs[k+1]&&cs[k+1].t-this.now<2)c=cs[k+1];
-    const {kw,kh,top}=this,s=h?1:-1,tips=[],used=c.notes.map(n=>[n.f,this.x(n.p)]);
-    // where a finger waits: over the key it plays next if it can reach it from here, else beside the busy ones
-    const rest=f=>{
-      const near=used.reduce((a,u)=>Math.abs(u[0]-f)<Math.abs(a[0]-f)?u:a);
-      for(const q of cs.slice(k+1,k+5)){
-        if(q.t-this.now>1.4)break;const n=q.notes.find(n=>n.f===f);if(!n)continue;const x=this.x(n.p);
-        if(used.every(([u,ux])=>{const d=s*(x-ux)*Math.sign(f-u);return d>kw*.4&&d<Math.abs(f-u)*kw*1.35}))return [x,isBlack(n.p)];break;
-      }
-      const lo=used.filter(u=>u[0]<f).sort((a,b)=>b[0]-a[0])[0],hi=used.filter(u=>u[0]>f).sort((a,b)=>a[0]-b[0])[0];
-      return [lo&&hi?lo[1]+(hi[1]-lo[1])*(f-lo[0])/(hi[0]-lo[0]):near[1]+s*kw*(f-near[0])*.96,false];
-    };
-    for(let f=1;f<=5;f++){
-      const n=c.notes.find(n=>n.f===f),[x,black]=n?[this.x(n.p),isBlack(n.p)]:rest(f);
-      const on=n&&(n.state===1&&this.now<n.t+n.d||this.waiting&&!n.state&&this.steps[this.i].notes.includes(n));
-      // while waiting, the finger taps the key to show the way
-      const press=on?(n.state===1?1:.5+.5*Math.sin(ts/190)):0;
-      tips.push({x,y:top+kh*(black?(f===1?.52:.45):f===1?.85:f===5?.8:.75)-(1-press)*kh*.045*(n?1:1.6),press,f,use:!!n});
-    }
-    // idle fingers never share a spot with a neighbor
-    for(const go of [1,-1])for(let i=go>0?1:3;i>=0&&i<5;i+=go){const a=tips[i-go],t=tips[i],d=s*go*(t.x-a.x);if(!t.use&&d<kw*.78&&(i||a.use||d>-kw))t.x=a.x+s*go*kw*.78}
-    const st=this.hands[h]||={tips:tips.map(t=>({...t})),px:null},e=1-Math.exp(-dt*(calm.matches?60:24));
-    tips.forEach((t,i)=>{const o=st.tips[i];o.x+=(t.x-o.x)*e;o.y+=(t.y-o.y)*e;o.press+=(t.press-o.press)*(1-Math.exp(-dt*30));o.f=t.f;o.use=t.use});
-    // the palm follows the four long fingers, and leans in when they reach for black keys
-    const u=Math.min(kw*1.02,kh*.23),px=st.tips.slice(1).reduce((a,t)=>a+t.x-s*u*spread(t.f),0)/4,deep=st.tips.slice(1).reduce((a,t)=>a+t.y,0)/4-(top+kh*.75),py=top+kh*.75+u*2.62+deep*.55,q=1-Math.exp(-dt*(calm.matches?60:18));
-    st.px=st.px===null?px:st.px+(px-st.px)*q;st.py=st.py===undefined?py:st.py+(py-st.py)*q;
-    drawHand(this.g,{tips:st.tips,palm:{x:st.px,y:st.py},s,u,tone:look.tone,color:HAND[h].c,numbers:look.numbers,top,bottom:this.H,dpr:this.dpr,W:this.W,fade:!this.icon});
+    const wait=this.waiting?this.steps[this.i].notes.filter(n=>!n.state):null,fs=pose(this.plans[h],this.now,wait,calm.matches?1:.5+.5*Math.sin(ts/230));if(!fs)return;
+    const {kw,kh,top}=this,s=h?1:-1,u=Math.min(kw*1.02,kh*.25);
+    // fingertips rest near the front of the white keys, further in for black ones; the thumb plays on the very edge
+    const white={1:.89,2:.7,3:.66,4:.69,5:.78},dark={1:.56,2:.44,3:.42,4:.44,5:.5};
+    const tips=fs.map(({f,x,black,down,lift,use})=>({f,x:(x-this.w0)*kw,y:top+kh*(white[f]+(dark[f]-white[f])*black)+(1-down)*u*.13+lift*u*.16,press:down,use}));
+    // the palm sits behind the four long fingers and leans in with them
+    const long=tips.slice(1),px=long.reduce((a,t)=>a+t.x-s*u*spread(t.f),0)/4,deep=long.reduce((a,t)=>a+t.y-(top+kh*white[t.f]),0)/4,py=top+kh*.7+u*2.62+deep*.6;
+    this.tips||=[];this.tips[h]=tips;
+    drawHand(this.g,{tips,palm:{x:px,y:py},s,u,tone:look.tone,color:HAND[h].c,numbers:look.numbers,top,bottom:this.H,dpr:this.dpr,W:this.W,fade:!this.icon});
   }
 }

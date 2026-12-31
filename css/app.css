@@ -101,16 +101,18 @@ button.card:active{background:#f6f2ea;box-shadow:none}
 #lesson{padding:0;overflow:hidden;background:var(--night);color:#fbfaf6;display:flex;flex-direction:column}
 .floor{position:relative;flex:1;min-height:0}
 #stage{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
-.hud{position:relative;flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:calc(var(--t) + 8px) calc(var(--r) + 16px) 12px calc(var(--l) + 16px)}
-.hud button{position:relative;overflow:hidden;width:44px;height:44px;border-radius:50%;background:var(--raised);display:grid;place-items:center;font-size:15px;font-weight:600;text-align:center}
-#speed{width:auto;min-width:44px;padding:0 13px;border-radius:22px}
+.hud{position:relative;flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:calc(var(--t) + 6px) calc(var(--r) + 12px) 9px calc(var(--l) + 12px)}
+.hud button{position:relative;overflow:hidden;flex:none;width:44px;height:44px;border-radius:50%;background:var(--raised);display:grid;place-items:center;font-size:15px;font-weight:600;text-align:center}
 .hud button:active{background:#1a1820}
-.coach{order:9;width:100%;padding:2px 0 0}
-.coach small{color:#aaa5b5}
-.coach span{display:block;font:700 21px/26px var(--serif);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hud .wide{width:auto;min-width:44px;padding:0 13px;border-radius:22px}
+.hud #skip{background:var(--accent)}.hud #skip:active{background:var(--accent-down)}
+.coach{flex:1}
+.coach small{color:#aaa5b5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.coach span{display:block;font:700 19px/23px var(--serif);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .coach.no{animation:nope .3s}.coach.no span{color:#ff8a8f}
 @keyframes nope{25%{translate:-5px 0}75%{translate:5px 0}}
-#pause{margin-right:auto}
+.tools{display:none;gap:8px;order:9;width:100%}
+.paused .tools{display:flex}
 #mic.on{background:var(--accent)}#mic .i{position:relative;z-index:1}
 #level{position:absolute;inset:auto 0 0;height:0;background:rgba(255,255,255,.3)}
 .prog{position:absolute;inset:auto 0 0;height:3px;background:var(--raised)}
@@ -120,7 +122,7 @@ button.card:active{background:#f6f2ea;box-shadow:none}
 #fix button{min-height:44px;padding:0 12px;border-radius:22px;background:var(--soft);font-weight:600;font-size:15px}
 #fix button:active{background:var(--soft-down)}
 @media(orientation:landscape) and (max-height:520px){
-  .hud{flex-wrap:nowrap;padding-bottom:9px}.coach{order:0;width:auto;flex:1;padding:0 8px}.coach span{font-size:18px;line-height:22px}#pause{margin-right:0}
+  .hud{flex-wrap:nowrap;padding-bottom:7px}.tools{display:flex;order:0;width:auto}
   .feature canvas{height:190px}.shot{height:30vh;margin:14px 0}
 }
 

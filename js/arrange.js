@@ -14,13 +14,13 @@ export function clean(notes){
   }
   return out;
 }
-export function clusters(notes,gap=.05){
+export function clusters(notes,gap=.06){
   const out=[];for(const n of notes){const c=out.at(-1);if(c&&n.t-c.t<=gap)c.notes.push(n);else out.push({t:n.t,notes:[n]})}
   return out;
 }
-// Share the notes between two hands a person could really use. Each hand takes at most five keys within a tenth and needs
+// Share the notes between two hands a person could really use. Each hand takes at most five keys within an octave and needs
 // time to travel. Notes no hand can get to are marked x: the app plays them and nobody is asked to.
-const SPAN=16,EASY=12,FULL=5;
+const SPAN=12,EASY=9,COVER=12,FULL=5;
 export function splitHands(notes){
   if(notes.every(n=>n.h===0||n.h===1))return notes;
   let beam=[{cost:0,pos:[[46,46,-9],[70,70,-9]],back:null}];
@@ -34,10 +34,10 @@ export function splitHands(notes){
         if(r-l>FULL||hi-lo>SPAN){ok=false;break}
         cost+=Math.max(0,hi-lo-EASY)*3+Math.max(0,r-l-4)*2;
         // how far the hand must slide from the keys it was covering (it can cover an octave without sliding)
-        const u=Math.max(z,a+EASY),d=Math.min(a,z-EASY),far=Math.max(0,hi-u,d-lo),away=Math.abs((lo+hi)/2-(a+z)/2);
+        const u=Math.max(z,a+COVER),d=Math.min(a,z-COVER),far=Math.max(0,hi-u,d-lo),away=Math.abs((lo+hi)/2-(a+z)/2);
         cost+=away*.12+far*.5+Math.max(0,far-(dt-.06)*70)*4+Math.max(0,h?55-lo:hi-64)*.35;
         // keys covered stay remembered for a moment, so quick figures count as one position
-        pos[h]=dt<.45&&Math.max(hi,z)-Math.min(lo,a)<=EASY?[Math.min(lo,a),Math.max(hi,z),c.t]:[lo,hi,c.t];
+        pos[h]=dt<.45&&Math.max(hi,z)-Math.min(lo,a)<=COVER?[Math.min(lo,a),Math.max(hi,z),c.t]:[lo,hi,c.t];
       }
       if(!ok)continue;
       for(let k=i;k<j;k++)cost+=22+c.notes[k].v*10+(k===N-1||k===0?14:0);      // leaving a note out is the last resort
@@ -49,26 +49,38 @@ export function splitHands(notes){
   let b=beam[0];for(let k=cs.length-1;k>=0;k--){cs[k].notes.forEach((n,q)=>{n.h=q<b.i?0:q>=b.j?1:n.p<60?0:1;delete n.x;if(q>=b.i&&q<b.j)n.x=1});b=b.back}
   return notes;
 }
+// Level 0 is the tune alone, 1 adds a calm left hand, 2 is everything.
+const TUNE_LEAP=11,CALM=.38;
 export function atLevel(notes,level){
   if(level===2)return notes;
-  const top=new Set();
-  for(const h of level?[1,0]:[1]){
-    for(const c of clusters(notes.filter(n=>n.h===h&&!n.x)))top.add(c.notes.reduce((a,b)=>(h?b.p>a.p:b.p<a.p)?b:a));
+  let top=[];
+  for(const c of clusters(notes.filter(n=>n.h===1&&!n.x))){
+    const n=c.notes.reduce((a,b)=>b.p>a.p?b:a),over=top.at(-1)&&top.slice(-4).some(m=>m.p>n.p+1&&m.t+m.d>n.t+Math.min(.15,n.d*.5)); // filling-in under a tune note that still sounds
+    if(!over)top.push(n);
   }
-  return top.size?notes.filter(n=>top.has(n)):notes;   // a song with only a left hand still gets a lesson
+  // a lone note far under its neighbors belongs to the harmony, not the tune
+  top=top.filter((n,i)=>{const a=top[i-1],b=top[i+1];return !(a&&b&&b.t-a.t<1.2&&Math.min(a.p,b.p)-n.p>=TUNE_LEAP)});
+  const keep=new Set(top);
+  if(level||!top.length){
+    let last=-9;for(const c of clusters(notes.filter(n=>n.h===0&&!n.x)))if(c.t-last>=CALM){last=c.t;keep.add(c.notes.reduce((a,b)=>b.p<a.p?b:a))}
+  }
+  return keep.size?notes.filter(n=>keep.has(n)):notes;
 }
 // Fingering: the cheapest way through the whole hand part, using the reach table and rules of Parncutt et al. (1997),
-// "An ergonomic model of keyboard fingering", and the wider chord limits of Balliauw et al. Distances are in half steps.
+// "An ergonomic model of keyboard fingering", and the wider chord limits of Balliauw et al.,
+// with the top of each reach pulled in, because this is for learners and the easiest way wins. Distances are in half steps.
 //               [practical low, comfortable low, relaxed low, relaxed high, comfortable high, practical high]
-const MELODY={12:[-5,-3,1,5,8,10],13:[-4,-2,3,7,10,12],14:[-3,-1,5,9,12,14],15:[-1,1,7,10,13,15],23:[1,1,1,2,3,5],24:[1,1,3,4,5,7],25:[2,2,5,6,8,10],34:[1,1,1,2,2,4],35:[1,1,3,4,5,7],45:[1,1,1,2,3,5]};
+const MELODY={12:[-5,-3,1,5,7,9],13:[-4,-2,3,7,9,11],14:[-3,-1,5,9,10,12],15:[-1,1,7,10,12,13],23:[1,1,1,2,3,5],24:[1,1,3,4,5,7],25:[2,2,5,6,8,10],34:[1,1,1,2,2,4],35:[1,1,3,4,5,7],45:[1,1,1,2,3,5]};
 const CHORDS={12:[1,1,1,6,9,11],13:[2,2,3,9,13,15],14:[3,3,5,11,14,16],15:[4,5,7,12,16,17],23:[1,1,1,2,5,7],24:[2,2,3,4,6,8],25:[3,3,5,6,10,12],34:[1,1,1,2,2,4],35:[2,2,3,4,6,8],45:[1,1,1,2,4,6]};
 const over=(d,[a,b,c,e,f,g],thumb)=>Math.max(0,b-d,d-f)*2+(Math.max(0,c-d)*W.low+Math.max(0,d-e)*W.wide)*(thumb?1:2)+Math.max(0,a-d,d-g)*5;
 // how much each habit counts, set so the result matches published scale, arpeggio and chord fingerings (tests/fingers.test.mjs)
-export const W={w4:.1,w5:.05,t34:.5,b34:.3,pass:9,pass2:14,pass4:.6,black:16,move:1.2,shift:.1,size:.05,weak3:.1,tb:12,tbn:6,fb:2,swap:9,wide:.8,low:.9};
+const white=p=>Math.floor(p/12)*7+[0,.5,1,1.5,2,3,3.5,4,4.5,5,5.5,6][p%12];
+export const W={rest:.7,w4:.1,w5:.05,t34:.5,b34:.3,pass:9,pass2:14,pass4:.6,black:16,move:1.2,shift:.1,size:.05,weak3:.1,tb:12,tbn:6,fb:2,swap:15,wide:.8,low:.9};
 const pick=(n,k)=>{const out=[],go=(at,s)=>{if(s.length===k)return out.push(s);for(let f=at;f<=n;f++)go(f+1,[...s,f])};go(1,[]);return out},SETS=[0,1,2,3,4,5].map(k=>pick(5,k));
-const step=(f,p,g,q,s)=>{ // one finger after another; s is 1 for the right hand and -1 for the left
-  const d=(q-p)*s;if(f===g)return d?24+Math.abs(d)*.5:0;
-  const up=f<g,k=up?f*10+g:g*10+f;return d?over(up?d:-d,MELODY[k],k<20):W.swap;
+const step=(f,p,g,q,s,hop=1)=>{ // one finger after another; s is 1 for the right hand and -1 for the left; hop is how rushed a jump on one finger is
+  const d=(q-p)*s;if(f===g)return d?(24+Math.abs(d)*.5)*hop:0;
+  const up=f<g,k=up?f*10+g:g*10+f,keys=(white(q)-white(p))*s; // one finger for each white key is what a resting hand does
+  return d?over(up?d:-d,MELODY[k],k<20)+((g-f)*keys>0?Math.min(3,Math.abs(keys-(g-f)))*W.rest:0):W.swap;
 };
 export function reachable(f,p,g,q,s){if(f===g)return p===q;const m=(f<g?q-p:p-q)*s,[lo,,,,,hi]=MELODY[Math.min(f,g)*10+Math.max(f,g)];return p===q||m>=lo&&m<=hi}
 function shape(ps,fs,s){ // holding a chord
@@ -96,9 +108,10 @@ export function addFingers(notes){
       const p=cs[i-1],q=cs[i-2];c.opts=opts;
       if(!p){old=[own];trail.push(null);return}
       const calm=1/(1+Math.max(0,c.t-Math.max(...p.ns.map(n=>n.t+Math.min(n.d,1)))-.15)*3),pp=p.ns.map(n=>n.p); // a rest gives the hand time to move
+      const rest=c.t-Math.max(...p.ns.map(n=>n.t+n.d)),hop=Math.min(1,Math.max(.3,.45/(c.t-p.t)))*(rest>.12?.35:1);
       const now=p.opts.map(()=>opts.map(()=>1e9)),from=p.opts.map(()=>opts.map(()=>0));
       p.opts.forEach((g,a)=>opts.forEach((f,b)=>{
-        let m=0;for(let x=0;x<g.length;x++)for(let y=0;y<f.length;y++)m+=step(g[x],pp[x],f[y],ps[y],s);m/=Math.max(g.length,f.length);
+        let m=0;for(let x=0;x<g.length;x++)for(let y=0;y<f.length;y++)m+=step(g[x],pp[x],f[y],ps[y],s,hop);m/=Math.max(g.length,f.length);
         if(g.length===1&&f.length===1){
           if(g[0]===3&&f[0]===4||g[0]===4&&f[0]===3)m+=W.t34+(isBlack(g[0]===4?pp[0]:ps[0])&&!isBlack(g[0]===3?pp[0]:ps[0])?W.b34:0);
           const d=(ps[0]-pp[0])*s;if(f[0]===1&&g[0]>1&&d>0||g[0]===1&&f[0]>1&&d<0){const T=f[0]===1?ps[0]:pp[0],O=f[0]===1?pp[0]:ps[0];const o=g[0]+f[0]-1;m+=(isBlack(T)?W.black*(isBlack(O)?.5:1):isBlack(O)?W.pass*.5:W.pass)+(o===2?W.pass2:o===4?W.pass4:o===5?12:0)}
@@ -121,7 +134,7 @@ export function parts(notes){
   const gaps=cs.slice(1).map((c,i)=>c.t-cs[i].t).sort((a,b)=>a-b),mid=gaps[gaps.length>>1]||.5;
   cs.forEach((c,i)=>{
     cur.push(c);const gap=cs[i+1]?cs[i+1].t-c.t:1e9;
-    if((cur.length>=7&&gap>mid*1.4)||cur.length>=14||gap>4){out.push(cur);cur=[]}
+    const len=c.t-cur[0].t;if((cur.length>=7&&len>=3.5&&gap>mid*1.4)||(cur.length>=14&&len>=3)||cur.length>=24||gap>4){out.push(cur);cur=[]}
   });
   if(cur.length)out.push(cur);
   for(let i=out.length-1;i>0;i--)if(out[i].length<3)out[i-1].push(...out.splice(i,1)[0]);

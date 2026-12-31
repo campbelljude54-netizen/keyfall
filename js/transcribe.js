@@ -24,20 +24,20 @@ export function features(x){
   return out;
 }
 // best set of non-overlapping intervals; s[end*T+begin]
-function decode(s,d,so,dor,start){
+function decode(s,d,so,dor,start,bias=0){
   const q=new Float32Array(T),ptr=new Int32Array(T).fill(-1),out=[];q[T-1]=Math.max(0,d[dor+T-1]);
   const best=new Float32Array(T).fill(-1e9),arg=new Int32Array(T);
   // relax row by row (end = e) so memory is read in order
   for(let e=T-1;e>=0;e--){
     if(e<T-1){q[e]=q[e+1];if(best[e]>q[e]){q[e]=best[e];ptr[e]=arg[e]}q[e]+=Math.max(0,d[dor+e])}
-    const row=so+e*T,qe=q[e];for(let b=0;b<e;b++){const v=qe+s[row+b]*(e-b);if(v>=best[b]){best[b]=v;arg[b]=e}}
+    const row=so+e*T,qe=q[e];for(let b=0;b<e;b++){const v=qe+s[row+b]*(e-b)+bias;if(v>=best[b]){best[b]=v;arg[b]=e}}
   }
   let j=start;while(j<T-1){if(d[dor+j]>0)out.push([j,j]);if(ptr[j]<0)j++;else{out.push([j,ptr[j]]);j=ptr[j]}}
   if(d[dor+T-1]>0)out.push([T-1,T-1]);
   return out;
 }
 const refine=l=>{let p=1/(1+Math.exp(-l));if(Math.abs(p-.5)<1e-3)p=.501;const m=p/(2*p-1)+.5/Math.atanh(1-2*p);return Math.max(-.5,Math.min(.5,(m-.5)/.99))};
-export async function transcribe(ort,models,pcm,progress=()=>{}){
+export async function transcribe(ort,models,pcm,progress=()=>{},{bias=0}={}){
   const x=new Float32Array(pcm.length+2*PAD);x.set(pcm,PAD);
   const seen=Array.from({length:NP},()=>[]);let start=new Array(NP).fill(Math.floor(PAD/HOP));
   const total=Math.ceil(x.length/STEP);
@@ -50,7 +50,7 @@ export async function transcribe(ort,models,pcm,progress=()=>{}){
     const {ctx}=await models.backbone.run({x:new ort.Tensor('float32',features(seg),[1,T,MELS,6])}),D=256,I=[];
     for(let a=0;a<NP;a+=10){
       const r=await models.scorer.run({ctx:new ort.Tensor('float32',ctx.data.subarray(a*T*D,(a+10)*T*D),[10,T,D])});
-      for(let k=0;k<10;k++)for(const [b,e] of decode(r.s.data,r.d.data,k*T*T,k*T,start[a+k]))I.push([a+k,b,e]);
+      for(let k=0;k<10;k++)for(const [b,e] of decode(r.s.data,r.d.data,k*T*T,k*T,start[a+k],bias))I.push([a+k,b,e]);
     }
     if(I.length){
       const A=new Float32Array(I.length*D),B=new Float32Array(I.length*D);
