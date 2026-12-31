@@ -57,9 +57,9 @@ export class Stage{
   // step: {watch,hand,from,to,speed}; notes already have hands and fingers
   load(notes,step,mute=false){
     const inside=n=>step.from===undefined||n.t>=step.from-.001&&n.t<step.to-.001;
-    this.notes=notes.filter(inside).map(n=>({...n,src:n,mine:!step.watch&&(step.hand==null||n.h===step.hand),state:0}));
+    this.notes=notes.filter(inside).map(n=>({...n,src:n,mine:!step.watch&&!n.x&&(step.hand==null||n.h===step.hand),state:0}));
     this.steps=clusters(this.notes.filter(n=>n.mine)).map(c=>({t:c.t,notes:c.notes}));
-    this.byHand=[0,1].map(h=>clusters(this.notes.filter(n=>n.h===h&&(step.watch||n.mine))).map(c=>({...c,anchor:c.notes[0].anchor,end:Math.max(...c.notes.map(n=>n.t+n.d))})));
+    this.byHand=[0,1].map(h=>clusters(this.notes.filter(n=>n.h===h&&n.f&&(step.watch||n.mine))).map(c=>({...c,end:Math.max(...c.notes.map(n=>n.t+n.d))})));
     this.mute=mute;this.speed=step.speed;this.i=0;this.waiting=false;this.begin=this.notes[0]?.t||0;this.now=this.begin-1.6;this.finish=Math.max(0,...this.notes.map(n=>n.t+n.d));
     this.range(this.notes.length?this.notes:notes);this.playing=true;this.ended=false;this.mist=[];
   }
@@ -154,17 +154,24 @@ export class Stage{
     const cs=this.byHand?.[h];if(!cs?.length)return;
     let k=0;while(k+1<cs.length&&cs[k+1].t-this.now<=Math.min(.32*this.speed+.06,(cs[k+1].t-cs[k].t)*.45))k++;
     let c=cs[k];if(c.end<this.now&&cs[k+1]&&cs[k+1].t-this.now<2)c=cs[k+1];
-    const {kw,kh,top}=this,s=h?1:-1,aw=whiteOf(Math.max(0,c.anchor)),tips=[];
+    const {kw,kh,top}=this,s=h?1:-1,tips=[],used=c.notes.map(n=>[n.f,this.x(n.p)]);
+    // where a finger waits: over the key it plays next if it can reach it from here, else beside the busy ones
+    const rest=f=>{
+      const near=used.reduce((a,u)=>Math.abs(u[0]-f)<Math.abs(a[0]-f)?u:a);
+      for(const q of cs.slice(k+1,k+5)){
+        if(q.t-this.now>1.4)break;const n=q.notes.find(n=>n.f===f);if(!n)continue;const x=this.x(n.p);
+        if(used.every(([u,ux])=>{const d=s*(x-ux)*Math.sign(f-u);return d>kw*.4&&d<Math.abs(f-u)*kw*1.8}))return [x,isBlack(n.p)];break;
+      }
+      const lo=used.filter(u=>u[0]<f).sort((a,b)=>b[0]-a[0])[0],hi=used.filter(u=>u[0]>f).sort((a,b)=>a[0]-b[0])[0];
+      return [lo&&hi?lo[1]+(hi[1]-lo[1])*(f-lo[0])/(hi[0]-lo[0]):near[1]+s*kw*(f-near[0])*.96,false];
+    };
     for(let f=1;f<=5;f++){
-      const n=c.notes.find(n=>n.f===f),p=n?.p,x=n?this.x(p):(aw-this.w0+s*(f-1)+.5)*kw;
+      const n=c.notes.find(n=>n.f===f),[x,black]=n?[this.x(n.p),isBlack(n.p)]:rest(f);
       const on=n&&(n.state===1&&this.now<n.t+n.d||this.waiting&&!n.state&&this.steps[this.i].notes.includes(n));
       // while waiting, the finger taps the key to show the way
       const press=on?(n.state===1?1:.5+.5*Math.sin(ts/190)):0;
-      tips.push({x,y:top+kh*(n&&isBlack(p)?.44:f===1?.86:.74)-(1-press)*kh*.05,press,f,use:!!n});
+      tips.push({x,y:top+kh*(black?.44:f===1?.86:.74)-(1-press)*kh*.05,press,f,use:!!n});
     }
-    // unused fingers stay beside the used ones
-    const used=tips.filter(t=>t.use),shift=used.length?used.reduce((a,t)=>a+t.x-(aw-this.w0+s*(t.f-1)+.5)*kw,0)/used.length:0;
-    for(const t of tips)if(!t.use)t.x+=shift*.6;
     const st=this.hands[h]||={tips:tips.map(t=>({...t})),px:null},e=1-Math.exp(-dt*(calm.matches?60:24));
     tips.forEach((t,i)=>{const o=st.tips[i];o.x+=(t.x-o.x)*e;o.y+=(t.y-o.y)*e;o.press+=(t.press-o.press)*(1-Math.exp(-dt*30));o.f=t.f;o.use=t.use});
     const mid=st.tips.slice(1).reduce((a,t)=>a+t.x,0)/4;st.px=st.px===null?mid:st.px+(mid-st.px)*e;

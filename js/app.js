@@ -1,7 +1,8 @@
 import {STARTERS} from './songs.js';
 import {Stage,HAND,noteName} from './stage.js';
 import {Detector} from './listen.js';
-import {audio,play,hush,session,samplesReady} from './audio.js';
+import {audio,play,hush,session,samplesReady,mute,state} from './audio.js';
+import {sound} from './media.js';
 import {sky} from './sky.js';
 import * as store from './store.js';
 import {LEVELS,clean,splitHands,atLevel,addFingers,lessonSteps} from './arrange.js';
@@ -48,6 +49,7 @@ async function home(){
 // ---- song page ----
 const key=id=>`${song.level??0}:${id}`;
 function open(s){
+  if(!s.starter&&s.arr!==2){s.notes=splitHands(s.notes.map(({h,x,...n})=>n));s.arr=2;store.save(s)}
   song=s;show('song');toy.stop();$('song').scrollTop=0;$('name').value=s.title;
   $('del').hidden=!!s.starter;sketch($('cover'),s.notes,30);drawSong();
 }
@@ -80,6 +82,7 @@ $('share').onclick=async()=>{
 // ---- adding a song ----
 $('pick').onclick=()=>{audio();$('file').click()};
 $('file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)add(f)};
+$('reel').onclick=async()=>{audio();if(await ask('Use an Instagram Reel','1. Swipe down from the top right of your iPhone and tap the record button.\n2. Open the Reel, turn its sound on and let it play to the end.\n3. Stop the recording, come back here and pick it.\n\nInstagram does not let web apps open a Reel from its link. Its own Download button works too, but it can remove the music.',['Pick the recording','Close'])===0)$('file').click()};
 let job=0,worker;
 function readSong(o){ // files from friends are untrusted: keep only sane notes
   const ns=Array.isArray(o?.notes)?o.notes:[],num=x=>typeof x==='number'&&isFinite(x);
@@ -87,17 +90,21 @@ function readSong(o){ // files from friends are untrusted: keep only sane notes
 }
 async function keep(title,raw){
   const notes=splitHands(clean(raw));if(notes.length<3)throw Error('quiet');
-  const s={id:crypto.randomUUID?.()||String(Date.now()+Math.random()),title,notes,level:0,stars:{},added:Date.now()};
+  const s={id:crypto.randomUUID?.()||String(Date.now()+Math.random()),title,notes,level:0,arr:2,stars:{},added:Date.now()};
   if(!await store.save(s))await ask('Heads up','This browser is not letting the app save, so this song will be gone when you close the page.',['OK']);
   return s;
 }
 async function decode(file){
-  const off=new OfflineAudioContext(1,1,44100);
-  try{const b=await off.decodeAudioData(await file.arrayBuffer());return mono(b)}
-  catch{return listenThrough(file)}
+  const mine=job;
+  try{return await sound(file,k=>{if(job!==mine)throw Error('stopped');bar(k*.1)})}
+  catch(e){
+    if(e.message!=='format'||job!==mine)throw e;
+    // the tap also gives the phone permission to play it
+    if(await ask('One more way to try','The phone could not open this sound directly. It can play the video through once and listen along instead.',['Play it through','Cancel']))throw Error('stopped');
+    return listenThrough(file);
+  }
 }
-const mono=b=>{const x=new Float32Array(b.length);for(let c=0;c<b.numberOfChannels;c++){const y=b.getChannelData(c);for(let i=0;i<x.length;i++)x[i]+=y[i]/b.numberOfChannels}return x};
-// Some videos cannot be opened directly. Play those through once and collect the sound.
+// The last resort: play the file through once and collect the sound.
 function listenThrough(file){
   return new Promise((ok,no)=>{
     const v=document.createElement('video'),url=URL.createObjectURL(file),ctx=new AudioContext({sampleRate:44100}),bits=[],mine=job;v.playsInline=true;v.src=url;
@@ -145,8 +152,8 @@ async function add(file){
     open(await keep(file.name?.replace(/\.[^.]+$/,'').replace(/[_-]+/g,' ').slice(0,60)||'My recording',raw));
     ask('Your song is ready',`Found ${song.notes.length} notes. Watch it once. If a note sounds wrong, pause and tap it to fix it.`,['Got it']);
   }catch(e){
-    if(job!==mine)return;home();
-    const why={quiet:'No clear piano notes in there. Try a louder clip where the piano stands out.',format:'This file has no sound the phone can open. Try screen recording the video, then add that recording.'}[e.message];
+    if(job!==mine)return;home();if(e.message==='stopped')return;
+    const why={quiet:'No clear piano notes in there. Try a louder clip where the piano stands out.',none:'This video was saved without any sound, so there is nothing to turn into notes. Screen recordings only keep the sound if it was playing out loud on the phone. Play the video near your phone and use the record button instead.',silent:'This video has a sound track, but it is completely silent. Play the video near your phone and use the record button instead.',cloud:'The phone could not open this file. If it is still in iCloud, open it in Photos once so it downloads, then add it again.',format:'The phone could not read the sound in this file. Screen record the video while it plays, then add that recording.'}[e.message];
     ask('That did not work',why||(/download/.test(e.message)?`${e.message}. Check your connection and try again.`:'')||`The converter stopped (${e.message}). Close other apps and try a shorter clip.`,['OK']);
   }finally{if(job===mine){cancelAnimationFrame(pour);awake(false)}}
 }
@@ -198,7 +205,7 @@ const lesson={
     else if(this.s.watch)t=stage.byHand[0].length&&stage.byHand[1].length?'Green is the right hand, pink is the left':'Watch which finger presses each key';
     else if(stage.waiting){
       const ns=stage.steps[stage.i].notes.filter(n=>!n.state).sort((a,b)=>a.p-b.p),names=ns.map(n=>noteName(n.p));
-      t=ns.length===1?`Press ${names[0]} with ${ns[0].h?'right':'left'} ${ns[0].f===1?'thumb':'finger '+ns[0].f}`:`Press ${names.slice(0,-1).join(', ')} and ${names.at(-1)} together`;
+      t=ns.length===1&&ns[0].f?`Press ${names[0]} with ${ns[0].h?'right':'left'} ${ns[0].f===1?'thumb':'finger '+ns[0].f}`:`Press ${names.slice(0,-1).join(', ')} and ${names.at(-1)} together`;
     }else t='Get ready';
     if($('say').textContent!==t)$('say').textContent=t;
   },
@@ -262,11 +269,20 @@ $('fix').onclick=e=>{
     if(k==='x'&&song.notes.length<=3)return undo.pop();
     song.notes=k==='x'?song.notes.filter(x=>x!==n.o):song.notes.map(x=>x===n.o?{...x,p}:x);if(k!=='x')play(p,.7,1);
   }
+  if(!song.starter)song.notes=splitHands(song.notes.map(({h,x,...n})=>n));
   store.save(song);const now=stage.now,t=n?.t,want=k==='x'||k==='undo'?null:n.p+ +k;
   lesson.full=addFingers(copy(song.notes));lesson.easy=addFingers(atLevel(copy(song.notes),song.level??0));lesson.steps=lessonSteps(lesson.easy);
   stage.load(lesson.full,lesson.s);stage.seek(now);stage.playing=false;
   stage.picked=want===null?null:stage.notes.find(x=>x.p===want&&x.t===t)||null;$('fixname').textContent=stage.picked?noteName(want):'Fixed';
 };
+
+// ---- settings ----
+const quiet=on=>{store.pref('mute',on?'1':'');mute(on);for(const e of document.querySelectorAll('[data-sound]')){e.setAttribute('aria-pressed',String(!on));e.textContent=on?'Off':'On'}};
+mute(store.pref('mute')==='1');
+for(const b of document.querySelectorAll('.gear'))b.onclick=()=>{if(!$('lesson').hidden&&stage.playing)pause(true);quiet(store.pref('mute')==='1');$('test-say').textContent='You can hear the piano even when your iPhone is on silent. Use the volume buttons if it is quiet.';$('settings').showModal()};
+document.querySelector('[data-sound]').onclick=()=>quiet(store.pref('mute')!=='1');
+$('test').onclick=async()=>{quiet(false);await samplesReady();[60,64,67,72].forEach((p,i)=>setTimeout(()=>play(p,.8,1.4),i*160));setTimeout(()=>{$('test-say').textContent=state()==='running'?'Playing now. If you hear nothing, turn the volume up and check that Bluetooth headphones are not connected.':'The phone is holding the sound back. Close the app, open it again and tap Test sound.'},700)};
+$('settings-close').onclick=()=>$('settings').close();
 
 // ---- first visit ----
 const TOUR={id:'tutorial',title:'Quick tour',level:0,notes:[60,62,64,62,60].map((p,i)=>({t:i*.8,d:.7,p,v:.7,h:1}))};
