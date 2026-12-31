@@ -70,7 +70,9 @@ $('del').onclick=async()=>{if(await ask('Delete this song?','It will be gone fro
 $('share').onclick=async()=>{
   const {title,notes}=song,f=new File([JSON.stringify({keyfall:1,title,notes})],title.replace(/[^\w -]+/g,'').trim().slice(0,40)+'.keyfall.json',{type:'application/json'});
   try{
-    if(navigator.canShare?.({files:[f]}))await navigator.share({files:[f],title});
+    const dl=window.claude&&await window.claude.use('downloads');   // when opened as a Claude artifact
+    if(dl)await dl.save({filename:f.name,data:f});
+    else if(navigator.canShare?.({files:[f]}))await navigator.share({files:[f],title});
     else{const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3)}
   }catch(e){if(e.name!=='AbortError')ask('Could not send it','Sending files is blocked in this browser.',['OK'])}
 };
@@ -145,7 +147,7 @@ async function add(file){
   }catch(e){
     if(job!==mine)return;home();
     const why={quiet:'No clear piano notes in there. Try a louder clip where the piano stands out.',format:'This file has no sound the phone can open. Try screen recording the video, then add that recording.'}[e.message];
-    ask('That did not work',why||`The converter stopped (${e.message}). Close other apps and try a shorter clip.`,['OK']);
+    ask('That did not work',why||(/download/.test(e.message)?`${e.message}. Check your connection and try again.`:'')||`The converter stopped (${e.message}). Close other apps and try a shorter clip.`,['OK']);
   }finally{if(job===mine){cancelAnimationFrame(pour);awake(false)}}
 }
 $('cv-stop').onclick=()=>{job++;worker?.terminate();worker=null;cancelAnimationFrame(pour);awake(false);home()};
