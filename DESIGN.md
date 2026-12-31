@@ -46,3 +46,14 @@ At least 44 tall, fully round ends. Main: Accent, white label, darker bottom edg
 - Thumb: shorter, thicker, set low and hooked inward, nail toward the outside. Every finger carries its number; only the ones to press are colored.
 - Finger timing: exactly on the key when the note sounds, held until it ends, then travels. `tests/pose.test.mjs` checks this.
 - Motion: only the lesson and the home picture move. Honor reduced motion.
+
+## How it teaches
+From the research in the project (evidence is moderate to weak, so the app never claims to be proven).
+- Watch, one hand, then both. The notes wait.
+- Help fades after each clean run: lights, letters and hands, then the notes. A miss or a long wait brings help back for that one note. Three slips step the help back up.
+- After a miss: the few notes around it, slowly, until three clean in a row.
+- Faster speeds open after a clean run. Skipping ahead is always possible.
+- A part played from memory is learned, and returns on Home after 1, 3 and 7 days.
+- Praise names what went well. No coins, no streaks. The app hears notes, so it never judges fingers.
+- "Done for today" after 12 minutes, a hand break every 20.
+- An octave is told from one key by comparing with that key heard alone on the player's piano (the tune-up).

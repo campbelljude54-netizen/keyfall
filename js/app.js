@@ -7,7 +7,7 @@ import {sound} from './media.js';
 import * as store from './store.js';
 import {readMidi} from './midi.js';
 import {library} from './match.js';
-import {LEVELS,clean,splitHands,atLevel,addFingers,lessonSteps} from './arrange.js';
+import {LEVELS,clusters,clean,splitHands,atLevel,addFingers,lessonSteps} from './arrange.js';
 
 const $=id=>document.getElementById(id),TABS=['home','songs','settings'],icon=(n,c='')=>`<svg class="i ${c}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 const show=id=>{
@@ -47,7 +47,13 @@ function heroPlay(){ // the featured song, playing by itself without sound
   const ns=addFingers(copy(featured.notes)),from=ns[0].t,cut=ns.filter(n=>n.t<from+14);hero.load(cut,{watch:true,speed:.8,from,to:from+14});hero.mute=true;hero.start();
 }
 const ago=t=>{const d=Math.round((new Date().setHours(0,0,0,0)-new Date(t).setHours(0,0,0,0))/864e5);return Date.now()-t<36e5?'Just now':d<1?'Today':d<2?'Yesterday':d<7?new Date(t).toLocaleDateString('en',{weekday:'long'}):d<14?'Last week':d<31?'This month':new Date(t).toLocaleDateString('en',{month:'long'})};
-const starCount=s=>Object.entries(s.stars||{}).filter(([k])=>k.startsWith(`${s.level??0}:`)).reduce((a,[,x])=>a+x,0);
+// ---- learned parts come back after a day, then three, then seven ----
+const DAY=864e5,today=()=>new Date().setHours(0,0,0,0),GAPS=[1,3,7];
+const due=()=>songs.flatMap(s=>Object.entries(s.known||{}).filter(([,k])=>k.due<=today()).map(([k,v])=>({song:s,key:k,due:v.due}))).sort((a,b)=>a.due-b.due).slice(0,2);
+function know(s,k,ok){ // a clean review moves on to a longer gap, a missed one comes back tomorrow
+  const old=s.known?.[k],n=old?ok?old.n+1:old.n:0,v={n,due:!ok?today()+DAY:n<GAPS.length?today()+GAPS[n]*DAY:Infinity};s.known={...s.known,[k]:v};
+}
+const starCount=s=>Object.entries(s.stars||{}).filter(([k])=>k.startsWith(`${s.level??2}:`)).reduce((a,[,x])=>a+x,0);
 function row(s){
   const b=document.createElement('button'),c=document.createElement('canvas'),d=document.createElement('span'),t=document.createElement('b'),k=document.createElement('small'),n=starCount(s);
   b.className='card song';t.textContent=s.title;k.textContent=s.by||`Added ${ago(s.added).toLowerCase().replace(/^(\w+day)$/,m=>/yesterday|today/.test(m)?m:m[0].toUpperCase()+m.slice(1))}`;d.append(t,k);b.append(c,d);
@@ -59,6 +65,7 @@ async function home(tab='home'){
   const saved=await store.all(),ids=new Set(saved.map(s=>s.id));if(song)return;
   const mine=saved.filter(s=>!s.starter).sort((a,b)=>b.added-a.added),classics=STARTERS.map(s=>ids.has(s.id)?saved.find(x=>x.id===s.id):structuredClone(s));songs=[...mine,...classics];
   if(tab==='home'){
+    const d=due();$('warm').hidden=!d.length;if(d.length){$('warm-sub').textContent=d.map(x=>`${x.song.title}, part ${parseInt(x.key.split(':')[1])+1}`).join(' and ')+', without help';$('warm-go').onclick=()=>lesson.review(d)}
     const last=store.pref('last');featured=songs.find(s=>s.id===last)||songs[0];const begun=starCount(featured)>0;
     $('feature-head').textContent=begun?'Keep going':featured.starter?'Start here':'Your latest';$('f-name').textContent=featured.title;$('f-sub').textContent=featured.by||`${featured.notes.length} notes`;$('f-go').onclick=()=>open(featured);
     hero.size();heroPlay();fill('recent',songs.filter(s=>s!==featured).slice(0,4));
@@ -98,16 +105,17 @@ async function take({piece:p,notes}){ // a library piece becomes one of your son
 }
 
 // ---- song page ----
-const key=id=>`${song.level??0}:${id}`;
+const key=id=>`${song.level??2}:${id}`;
 function open(s){
+  if(!s.full){s.full=1;s.level=2} // songs from before the full left hand was the normal way
   if(!s.starter&&!s.by&&s.arr!==2){s.notes=splitHands(s.notes.map(({h,x,...n})=>n));s.arr=2;store.save(s)}
   const same=song===s;song=s;show('song');go('#song/'+s.id);hero.stop();if(!same)$('song').scrollTop=0;title(s.title);
   $('del').hidden=!!s.starter;sketch($('cover'),s.notes);drawSong();
 }
 const title=t=>{const e=$('name');e.value=t;e.style.height='auto';e.style.height=e.scrollHeight+'px'};
 function drawSong(){
-  const full=song.notes,lv=song.level??0,steps=lessonSteps(addFingers(atLevel(copy(full),lv))),n=full.at(-1);
-  $('facts').textContent=`${song.by?song.by+', ':''}${full.length} notes, ${minutes(n.t+n.d)}`;$('level-say').textContent=['Just the tune, one note at a time.','The tune with a simple left hand.','Everything, as it was played.'][lv];
+  const full=song.notes,lv=song.level??2,steps=lessonSteps(addFingers(atLevel(copy(full),lv))),n=full.at(-1);
+  $('facts').textContent=`${song.by?song.by+', ':''}${full.length} notes, ${minutes(n.t+n.d)}`;$('level-say').textContent=['Just the tune, one note at a time.','The tune with only the main left-hand notes.','Every note of both hands, octaves too.'][lv];
   $('credit').replaceChildren();if(song.credit){const a=document.createElement('a');a.textContent=song.credit;if(/^https:\/\/github\.com\//.test(song.src))a.href=song.src;a.target='_blank';a.rel='noopener';$('credit').append('Sheet music: ',a,'. Changed to fit this app.')}
   $('levels').replaceChildren(...LEVELS.map((l,i)=>{const b=document.createElement('button');b.textContent=l;b.ariaPressed=String(i===lv);b.onclick=()=>{song.level=i;store.save(song);drawSong()};return b}));
   const begun=steps.some(s=>song.stars?.[key(s.id)]),next=steps.findIndex(s=>!song.stars?.[key(s.id)]&&!(begun&&s.watch)),at=next<0?0:next;
@@ -117,7 +125,9 @@ function drawSong(){
   const rows=new Map();steps.forEach((s,i)=>{const k=where(s);(rows.get(k)||rows.set(k,[]).get(k)).push([s,i])});
   $('path').replaceChildren(...[...rows].map(([k,ss])=>{
     const li=document.createElement('div'),b=document.createElement('b'),box=document.createElement('div');li.className='card part';b.textContent=k;li.append(b,box);
-    for(const [s,i] of ss){const e=document.createElement('button'),st=s.watch?0:song.stars?.[key(s.id)]||0;e.innerHTML=`${s.watch?'Watch':short[s.name]||s.name}${st?`<span>${icon('star','on').repeat(st)}</span>`:''}`;if(st)e.ariaLabel=`${s.name}, ${st} of 3 stars`;e.className='quiet';e.onclick=()=>lesson.open(i);box.append(e)}
+    for(const [s,i] of ss){const e=document.createElement('button'),st=s.watch?0:song.stars?.[key(s.id)]||0;e.innerHTML=`${s.watch?'Watch':short[s.name]||s.name}${st?`<span>${icon('star','on').repeat(st)}</span>`:''}`;if(st)e.ariaLabel=`${s.name}, ${st} of 3 stars`;if(song.known?.[key(s.id)]){e.innerHTML+=icon('check');e.ariaLabel=`${s.name}, learned`}
+      const before=steps[i-1],shut=s.whole&&before?.whole&&!song.clean?.[key(before.id)]&&!song.stars?.[key(s.id)];
+      e.className=shut?'quiet shut':'quiet';e.onclick=async()=>{if(!shut)return lesson.open(i);const a=await ask(`${before.name} first?`,'Play it once without a wrong key, then go faster. That way your hands learn the right notes.',[`Play ${before.name.toLowerCase()}`,'Skip ahead','Close']);if(a<2)lesson.open(a?i:i-1)};box.append(e)}
     return li;
   }));
 }
@@ -147,7 +157,7 @@ function readSong(o){ // files from friends are untrusted: keep only sane notes
 }
 async function keep(title,raw,more={}){
   const notes=splitHands(clean(raw));if(notes.length<3)throw Error('quiet');
-  const s={id:crypto.randomUUID?.()||String(Date.now()+Math.random()),title,notes,level:0,arr:2,stars:{},added:Date.now(),...more};
+  const s={id:crypto.randomUUID?.()||String(Date.now()+Math.random()),title,notes,level:2,full:1,arr:2,stars:{},added:Date.now(),...more};
   if(!await store.save(s))await ask('Heads up','This browser is not letting the app save, so this song will be gone when you close the page.',['OK']);
   return s;
 }
@@ -242,24 +252,37 @@ $('record').onclick=async()=>{
 };
 
 // ---- lesson ----
+const tuned=()=>{try{return JSON.parse(store.pref('piano'))||{}}catch{return {}}}; // how single keys sound on the player's own piano
+const clock={secs:0,...(()=>{try{const c=JSON.parse(store.pref('clock'));return c?.day===today()?c:{}}catch{return {}}})(),day:today(),save(){if(this.day!==today())Object.assign(this,{secs:0,told:0,breaks:0,day:today()});const {save,...c}=this;store.pref('clock',JSON.stringify(c))}};
 const lesson={
-  async open(i){
+  async open(i,again){
+    this.spot=null;this.skipTune=false;if(!again)this.queue=null;
     audio();for(const x of ['fix','orig','skip'])$(x).hidden=true;show('lesson');if(!this.tour)go(`#song/${song.id}/play`);hero.stop();stage.size();awake(true);
-    this.full=addFingers(copy(song.notes));this.easy=addFingers(atLevel(copy(song.notes),song.level??0));
+    this.full=addFingers(copy(song.notes));this.easy=addFingers(atLevel(copy(song.notes),song.level??2));
     this.shown=new Set();this.steps=lessonSteps(this.easy);this.i=Math.min(i,this.steps.length-1);
     $('say').textContent='Tuning up…';$('what').textContent=song.title;await samplesReady();
     if($('lesson').hidden)return;
+    if(this.queue){this.i=this.steps.findIndex(s=>key(s.id)===this.queue[0].key);if(this.i<0){delete song.known[this.queue[0].key];store.save(song);return this.leave()}}
     const s=this.steps[this.i];$('say').textContent=s.title||'Watch';
     if(!s.watch&&!this.asked&&!this.tour){this.asked=true;this.useMic=await ask('Where will you play?','On a real piano, rest your phone on the stand so it can hear you.',['My piano','This screen'])===0}
     this.play();
   },
   async play(){
-    const s=this.steps[this.i];this.miss=0;this.s=s;
+    const s=this.s=this.spot||{...this.steps[this.i]};this.miss=this.hints=0;this.bad=new Map();
+    if(s.part!==undefined&&!s.loop&&!this.tour)s.help=this.queue?3:song.help?.[key(s.id)]||0;
     if(!s.watch&&this.useMic&&!this.stream)await this.listen();
-    if(s.watch)this.deaf();this.said=0;
+    if(s.watch)this.deaf();
+    if(this.stream&&!s.tune&&!s.watch&&(s.whole||s.loop||this.queue||song.stars?.[key(s.id)]||this.shown.has(this.i))){ // an octave can only be told from one key once that key was heard alone
+      const low=[...new Set(clusters(this.easy.filter(n=>!n.x&&(s.hand==null||n.h===s.hand)&&(s.from===undefined||n.t>=s.from-.001&&n.t<s.to-.001))).filter(c=>c.notes.length===2&&Math.abs(c.notes[0].p-c.notes[1].p)===12).map(c=>Math.min(c.notes[0].p,c.notes[1].p)))].filter(p=>!this.det.tuned[p]).slice(0,8);
+      if(low.length&&!this.skipTune){
+        if(await ask('Quick tune-up',`This part has octaves. Play ${low.length===1?'the lit key':`these ${low.length} lit keys`} one at a time, so I learn to tell one key from two on your piano.`,['Start','Skip'])===0){
+          this.after=this.spot;this.spot={tune:low.sort((a,b)=>a-b),title:'Tune-up',hand:null,speed:1};return this.play()}
+        this.skipTune=true;
+      }
+    }
     if($('lesson').hidden)return;
-    const demo=this.demo=!s.watch&&!s.whole&&!song.stars?.[key(s.id)]&&!this.shown.has(this.i)&&!this.tour;if(demo)this.shown.add(this.i);
-    stage.load(this.easy,demo?{...s,watch:true,speed:.75}:s,!!this.stream);if(demo)stage.mute=false;stage.start();document.body.classList.remove('paused');stage.picked=null;$('fix').hidden=true;
+    const demo=this.demo=!s.watch&&!s.whole&&!s.loop&&!s.tune&&!this.queue&&!song.stars?.[key(s.id)]&&!this.shown.has(this.i)&&!this.tour;if(demo)this.shown.add(this.i);
+    stage.load(s.tune?s.tune.map((p,i)=>({t:i,d:.8,p,v:.7,h:p<60?0:1,f:p<60?5:1})):this.easy,demo?{...s,watch:true,speed:.75}:s,!!this.stream);if(demo)stage.mute=false;stage.start();document.body.classList.remove('paused');stage.picked=null;$('fix').hidden=true;
     $('prog').style.width='0';$('mic').hidden=!!s.watch;$('skip').hidden=!demo;this.unclear=0;this.lost=new Set();
     $('orig').hidden=!song.tape||!(s.watch||demo);tape.stop();if(this.orig&&!$('orig').hidden)await tape.start();this.face();this.coach();
   },
@@ -269,11 +292,12 @@ const lesson={
   },
   coach(){
     if($('ask').open){$('say').textContent='';return}
-    const what=stage.kw<30&&innerWidth<innerHeight?'Turn sideways for bigger keys':this.s.title||'Watch';if($('what').textContent!==what)$('what').textContent=what;
+    const what=stage.kw<30&&innerWidth<innerHeight?'Turn sideways for bigger keys':(this.s.title||'Watch')+['',', no lights',', no letters',', no help'][this.demo?0:this.s.help||0];if($('what').textContent!==what)$('what').textContent=what;
     if(performance.now()<this.hold)return;let t;document.querySelector('.coach').classList.remove('no');
     if(!stage.playing)t=this.s.watch||this.demo?'Tap a note or a key':'Paused';
     else if(this.demo)t='Watch first';
     else if(this.s.watch)t=stage.byHand[0].length&&stage.byHand[1].length?'Blue is right, orange is left':'Watch the fingers';
+    else if(!stage.show(2)&&stage.i<stage.steps.length)t=this.s.help>2?'Play it from memory':'Your turn';
     else if(stage.waiting){
       const ns=stage.steps[stage.i].notes.filter(n=>!n.state).sort((a,b)=>a.p-b.p),names=ns.map(n=>noteName(n.p));
       t=ns.length===1&&ns[0].f?`${names[0]}, ${ns[0].h?'right':'left'} ${ns[0].f===1?'thumb':'finger '+ns[0].f}`:`${names.join(' + ')} together`;
@@ -281,38 +305,78 @@ const lesson={
     if($('say').textContent!==t)$('say').textContent=t;
   },
   wrong(p,want){
-    this.miss++;for(const n of want)if(!n.state)this.lost.add(noteName(n.p));this.hold=performance.now()+1300;$('say').textContent=`That was ${noteName(p)}. Find ${noteName(want.find(n=>!n.state)?.p??want[0].p)}`;
+    this.miss++;this.slip();for(const n of want)if(!n.state)this.lost.add(noteName(n.p));this.hold=performance.now()+1300;$('say').textContent=`That was ${noteName(p)}. Find ${noteName(want.find(n=>!n.state)?.p??want[0].p)}`;
     const c=document.querySelector('.coach');c.classList.remove('no');void c.offsetWidth;c.classList.add('no');
   },
+  slip(){this.bad.set(stage.i,(this.bad.get(stage.i)||0)+1)},
+  // what went well, said plainly. The app hears notes, not fingers, so it only talks about notes and hands.
+  praise(){
+    const S=stage.steps,bad=[...this.bad.keys()],half=S.length/2;
+    if(!bad.length)return this.s.help>2?'You played it all from memory.':`All ${S.length} right the first time.`;
+    const hands=new Set(bad.flatMap(i=>S[i]?.notes.map(n=>n.h)||[])),both=stage.byHand[0].length&&stage.byHand[1].length;
+    const good=both&&hands.size===1?`Your ${hands.has(0)?'right':'left'} hand was clean.`:S.length>5&&bad.every(i=>i<half)?'Every note in the second half was right.':S.length>5&&bad.every(i=>i>=half)?'Every note in the first half was right.':`${S.length-bad.length} of ${S.length} right the first time.`;
+    return this.lost.size?`${good} Look out for ${[...this.lost].slice(0,3).join(', ')}.`:good;
+  },
+  // the notes around the worst miss, slowly, until they are clean three times in a row
+  drill(){const S=stage.steps,[i]=[...this.bad].sort((a,b)=>b[1]-a[1])[0],a=Math.max(0,i-1),b=Math.min(S.length,i+2),s=this.steps[this.i];this.spot={...s,help:0,loop:true,title:'Tricky spot',speed:.5,from:S[a].t,to:S[b]?.t??s.to??1e9};this.run=this.tries=0;this.play()},
+  async looped(clean){
+    this.tries++;this.run=clean?this.run+1:0;
+    if(this.run<3&&this.tries%8){await this.play();this.hold=performance.now()+1500;$('say').textContent=this.run?`${3-this.run} more like that`:'Slowly, once more';return}
+    const done=this.run>2,a=await ask(done?'Three in a row':'Take a breath',done?'That spot is clean now. Play the whole part again.':'This one is tricky. Keep at it, or come back later.',done?['Play the part','Leave']:['Keep going','Play the part','Leave']);
+    if(!done&&a===0){this.tries=0;return this.play()}
+    if(a===(done?0:1)){this.spot=null;return this.play()}this.leave();
+  },
+  async review(q){ // the warm-up: one or two parts learned earlier, without help
+    song=q[0].song;this.old=[song,song.level];song.level=parseInt(q[0].key);this.queue=q;await this.open(0,true);
+  },
+  async reviewed(clean){
+    const [x,...rest]=this.queue;know(song,x.key,clean);if(!clean)song.help={...song.help,[x.key]:2};const [s,l]=this.old;s.level=l;this.old=null;store.save(s);
+    const a=await ask(clean?'Still got it':'Good to know',clean?`${this.praise()} It will come back later to keep it fresh.`:`${this.praise()} It comes back tomorrow.`,rest.length?['Next one','Leave']:['Done']);
+    if(rest.length&&a===0)return this.review(rest);this.queue=null;this.stop();history.replaceState(null,'','#home');home();
+  },
+  // short and often: a gentle stop after 12 minutes, a hand break every 20
+  async rest(){
+    const m=clock.secs/60;
+    if(m>=12&&!clock.told){clock.told=1;clock.save();return await ask('Done for today?',`You practised for ${Math.round(m)} minutes. A little every day is plenty.`,['Done for today','Keep going'])===0}
+    if(m>=20*((clock.breaks||0)+1)){clock.breaks=(clock.breaks||0)+1;clock.save();await ask('Shake out your hands','Let your arms hang loose for a moment.',['Ready'])}
+    return false;
+  },
   async end(){
-    if(this.demo)return this.play();
+    if(this.demo)return this.play();clock.save();
+    if(this.s.tune){this.skipTune=true;this.spot=this.after;return this.play()}
+    const clean=!this.miss&&!this.hints;if(this.s.loop)return this.looped(clean);if(this.queue)return this.reviewed(clean);
     const s=this.s,stars=!this.miss?3:this.miss<=3?2:1,last=this.i===this.steps.length-1;
     if(this.tour)return this.tour();
-    const k=key(s.id);song.stars={...song.stars,[k]:Math.max(stars,song.stars?.[k]||0)};store.save(song);
+    const k=key(s.id);song.stars={...song.stars,[k]:Math.max(stars,song.stars?.[k]||0)};if(clean)song.clean={...song.clean,[k]:1};
+    const h=s.help||0,learned=clean&&h>2;if(s.part!==undefined){song.help={...song.help,[k]:clean?Math.min(3,h+1):this.miss+this.hints>2?Math.max(0,h-1):h};if(learned&&!song.known?.[k])know(song,k,true)}store.save(song);
     if(s.watch){const a=await ask('Your turn','Learn it in small parts. The notes wait until you press the right key.',['Start','Again','Leave']);return a===0?this.next():a===1?this.play():this.leave()}
     // after the whole song, point at the part that went worst
     const weak=s.whole&&stage.weak?.size?[...stage.weak].sort((a,b)=>b[1]-a[1])[0]:null,wi=weak?this.steps.findLastIndex(x=>x.part===weak[0]):-1;
-    const next=last?'Finish':'Next',fix=wi>0?[`Practise ${weak[0]+1}`]:[],buttons=stars===1?[...fix,'Again',next,'Leave']:[next,...fix,'Again','Leave'];
-    const a=await ask(last?'You can play it':stars===3?'Beautiful':stars===2?'Nicely done':'Got through it',`${s.title} is done. `+(this.miss?`${this.miss} wrong ${this.miss===1?'key':'keys'}, when it was time for ${[...this.lost].slice(0,4).join(', ')}.${stars<3?' Go again until it feels easy.':''}`:'Every key was right.'),buttons,stars);
-    const b=buttons[a];if(b==='Next')this.next();else if(b==='Again')this.play();else if(b.startsWith('Practise')){this.i=wi;this.play()}else this.leave();
+    const next=last?'Finish':'Next',buttons=[],less=['Without lights','Without letters','Without help'][h];
+    if(s.part!==undefined&&clean&&!learned)buttons.push(less,next);
+    else if(s.part!==undefined&&!clean&&this.bad.size)buttons.push('Fix the tricky spot','Again',next);
+    else if(clean)buttons.push(next,'Again');else buttons.push('Again',...(wi>0?[`Practise part ${weak[0]+1}`]:[]),next);
+    const a=await ask(learned?'You know this part':last&&clean?'You can play it':clean?'Clean run':stars>1?'Nearly clean':'You got through it',`${this.praise()}${learned?' It comes back tomorrow as a short warm-up.':s.part!==undefined&&clean?' Now try it with a little less to look at.':''}`,[...buttons,'Leave'],stars),pick=[...buttons,'Leave'][a];
+    if(pick==='Leave'||pick==='Finish'||await this.rest())return this.leave();
+    if(pick===next)this.next();else if(pick==='Fix the tricky spot')this.drill();else if(pick.startsWith('Practise')){this.i=wi;this.play()}else this.play();
   },
   next(){this.i=Math.min(this.i+1,this.steps.length-1);return this.asked||this.tour?this.play():this.open(this.i)},
   leave(){this.stop();song.id==='tutorial'?home():/play$/.test(location.hash)?back(()=>open(song)):open(song)},
-  stop(){stage.stop();tape.stop();this.deaf();awake(false);hush();this.tour=null},
+  stop(){if(this.old){this.old[0].level=this.old[1];this.old=null}stage.stop();clock.save();tape.stop();this.deaf();awake(false);hush();this.tour=null},
   async listen(){
     const st=await openMic();if(!st){this.useMic=false;return}
     const ctx=audio();this.stream=st;this.src=ctx.createMediaStreamSource(st);this.an=ctx.createAnalyser();this.an.fftSize=16384;this.src.connect(this.an);
-    this.det=new Detector(ctx.sampleRate);this.buf=new Float32Array(16384);
+    this.det=new Detector(ctx.sampleRate,tuned());this.buf=new Float32Array(16384);
     st.getAudioTracks()[0].onended=()=>{this.deaf();this.face()};
   },
-  deaf(){if(!this.stream)return;this.src.disconnect();this.stream.getTracks().forEach(t=>t.stop());this.stream=null;session('playback')},
+  deaf(){if(!this.stream)return;store.pref('piano',JSON.stringify(this.det.tuned));this.src.disconnect();this.stream.getTracks().forEach(t=>t.stop());this.stream=null;session('playback')},
   hear(){
     if(!this.stream||!stage.playing||this.demo)return;const want=stage.want();
     this.an.getFloatTimeDomainData(this.buf);
     const r=this.det.push(this.buf,performance.now(),want?.length?want:[60]);
     $('level').style.height=Math.min(100,Math.sqrt(this.det.level)*220)+'%';
     if(!want?.length)return this.det.hits.clear();
-    if(this.at!==stage.i){this.at=stage.i;this.unclear=0}if(r.unclear)this.unclear++;
+    if(this.at!==stage.i){this.at=stage.i;this.unclear=0}if(r.unclear){this.unclear++;if(want.length===2&&Math.abs(want[0]-want[1])===12){this.hold=performance.now()+1500;$('say').textContent=`Both ${noteName(want[0])} keys together`}}
     // a strike the phone cannot make out must never leave anyone stuck: the second one counts
     if(r.ok||this.unclear>1){this.unclear=0;for(const p of want)stage.hit(p)}else if(r.wrong)stage.hit(r.wrong);
   }
@@ -337,12 +401,12 @@ const adding=()=>!stage.playing&&(lesson.s?.watch||lesson.demo)&&!lesson.tour;
 const stage=new Stage($('stage'),{
   onKey(p){audio();if(adding()){lesson.add=p;stage.picked=null;play(p,.7,1);stage.flash.set(p,{at:performance.now(),rgb:'190,220,255'});$('fix').className='add';$('fix').hidden=false;$('fixname').textContent=noteName(p);return}if(!lesson.stream)play(p,.75,1);const r=stage.hit(p);if(r===null)stage.flash.set(p,{at:performance.now(),rgb:'190,220,255'})},
   onHit(i,n){$('prog').style.width=i/n*100+'%'},
-  onHint(p){if(!lesson.stream)play(p,.45,1)},
+  onHint(p){if(stage.help){lesson.hints++;lesson.slip()}if(!lesson.stream)play(p,.45,1)},
   onWrong(p,want){lesson.wrong(p,want);if(lesson.s.whole){const x=lesson.steps.find(s=>s.part!==undefined&&want[0].t>=s.from-.001&&want[0].t<s.to-.001);if(x){stage.weak||=new Map();stage.weak.set(x.part,(stage.weak.get(x.part)||0)+1)}}},
   onEnd(){lesson.end()},
   onPick(n){if(stage.playing||!lesson.s.watch&&!lesson.demo||!n)return;stage.picked=n;$('fix').className='';play(n.p,.7,1);$('fix').hidden=false;$('fixname').textContent=noteName(n.p)}
 });
-setInterval(()=>{if(!$('lesson').hidden&&stage.raf&&lesson.s){lesson.coach();if(lesson.s.watch)$('prog').style.width=Math.max(0,Math.min(1,stage.now/stage.finish))*100+'%'}},120);
+setInterval(()=>{if(!$('lesson').hidden&&stage.raf&&lesson.s){if(stage.playing&&!$('ask').open)clock.secs+=.12;lesson.coach();if(lesson.s.watch)$('prog').style.width=Math.max(0,Math.min(1,stage.now/stage.finish))*100+'%'}},120);
 (function ear(){requestAnimationFrame(ear);lesson.hear();tape.step()})();
 function pause(on=stage.playing){stage.playing=!on;if(on)hush();else{stage.picked=null;$('fix').hidden=true}lesson.hold=0;document.body.classList.toggle('paused',!stage.playing);lesson.face();lesson.coach()}
 $('pause').onclick=()=>{audio();pause()};
@@ -369,7 +433,7 @@ $('fix').onclick=e=>{
   }
   if(!song.starter&&!song.by)song.notes=splitHands(song.notes.map(({h,x,...n})=>n));
   store.save(song);const now=stage.now,t=n?.t,want=k==='x'||k==='undo'||k==='add'?null:n.p+ +k;
-  lesson.full=addFingers(copy(song.notes));lesson.easy=addFingers(atLevel(copy(song.notes),song.level??0));lesson.steps=lessonSteps(lesson.easy);
+  lesson.full=addFingers(copy(song.notes));lesson.easy=addFingers(atLevel(copy(song.notes),song.level??2));lesson.steps=lessonSteps(lesson.easy);
   stage.load(lesson.easy,lesson.demo?{...lesson.s,watch:true}:lesson.s);stage.seek(now);stage.playing=false;if(tape.on)stage.mute=true;
   stage.picked=want===null?null:stage.notes.find(x=>x.p===want&&x.t===t)||null;$('fixname').textContent=stage.picked?noteName(want):k==='add'?'Added':'Fixed';$('fix').className=stage.picked?'':'done';
 };
@@ -400,4 +464,4 @@ $('help').onclick=tour;
 if(navigator.standalone&&parseFloat(getComputedStyle($('tabs')).getPropertyValue('--cut-top'))>0)document.body.classList.add('under');
 document.fonts?.load('700 20px "Shantell Sans"');
 route().then(()=>{if(!store.pref('seen'))tour()});
-if(new URLSearchParams(location.search).has('test'))window.kf={stage,tape,lesson,add,get song(){return song}};
+if(new URLSearchParams(location.search).has('test'))window.kf={stage,clock,tape,lesson,add,get song(){return song}};

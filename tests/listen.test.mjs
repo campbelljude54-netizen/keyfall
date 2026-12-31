@@ -20,7 +20,7 @@ const T={};const tally=(k,good,info)=>{(T[k]||=[0,0,[]])[good?0:1]++;if(!good)T[
 const phone={hp:150};
 const only=process.argv[2];
 // 0 to 3: a quarter of the keys each, for running side by side. edges: only the hardest keys, lowest and highest.
-if(only!=='chords')for(let p=33+(only|0);p<=93;p+=only>=0?4:1){if(only==='edges'&&p>50&&p<86)continue;
+if(only!=='chords'&&only!=='octaves')for(let p=33+(only|0);p<=93;p+=only>=0?4:1){if(only==='edges'&&p>50&&p<86)continue;
   for(const v of [.12,.7])tally('right note heard '+v,run(mix([[.6,p,v]],1.6,phone),[[p]]).ok.length===1,p);
   for(const o of [-12,-2,-1,1,2,12,7,-7,4])if(p+o>=30&&p+o<=96)tally('wrong key rejected '+(Math.abs(o)===12?'octave':'other'),run(mix([[.6,p+o,.5]],1.6,phone),[[p]]).ok.length===0,p+':'+o);
   tally('repeat = one strike one step',run(mix([[.6,p,.5]],2.2,phone),[[p],[p]]).ok.length===1,p);
@@ -32,6 +32,10 @@ if(only!=='chords')for(let p=33+(only|0);p<=93;p+=only>=0?4:1){if(only==='edges'
 if(only===undefined||only==='chords')for(let p=48;p<=74;p++)for(const c of [[0,4,7],[0,3,7],[0,5,9],[0,7],[0,12],[0,4,7,12]]){
   const ch=c.map(x=>x+p);tally('chord heard',run(mix(ch.map((q,i)=>[.6+i*.015,q,.4]),1.8,phone),[ch]).ok.length===1,ch.join());
   if(!c.includes(12))tally('chord missing a note rejected',run(mix(ch.slice(0,-1).map(q=>[.6,q,.4]),1.8,phone),[ch]).ok.length===0,ch.join());
+}
+if(only===undefined||only==='octaves')for(let p=30;p<=74;p+=2)for(const v of [.3,.6]){ // after hearing the lower key alone once
+  tally('octave heard',run(mix([[.6,p,.5,.8],[2.2,p,v],[2.2,p+12,v*.8]],3.4,phone),[[p],[p,p+12]]).ok.length===2,p+':'+v);
+  tally('octave played with one key rejected',run(mix([[.6,p,.5,.8],[2.2,p,v]],3.4,phone),[[p],[p,p+12]]).ok.length===1,p+':'+v);
 }
 tally('silence and claps',run(mix([],3,{noise:.004}),[[60]]).ok.length===0);
 {const a=mix([],3);for(const t of [.7,1.5,2.2])for(let i=0;i<2000;i++)a[(t*SR|0)+i]+=(rnd()-.5)*Math.exp(-i/400);const r=run(a,[[60]]);tally('silence and claps',!r.ok.length&&!r.wrong.length,JSON.stringify(r))}

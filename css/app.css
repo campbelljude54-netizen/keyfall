@@ -148,3 +148,6 @@ dialog .row button{min-height:50px;border-radius:25px}
 @keyframes pop{from{scale:0}}
 @media(min-height:600px) and (min-width:700px){dialog{margin:auto}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+#warm{margin-top:24px}#warm b{flex:1;min-width:0}#warm small{display:block;font:400 13px/18px -apple-system,system-ui,sans-serif}#warm button{color:#fff;font-size:16px;padding:0 20px}
+.part .shut{color:var(--second)}

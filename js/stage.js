@@ -73,18 +73,20 @@ export class Stage{
     this.steps=clusters(this.notes.filter(n=>n.mine)).map(c=>({t:c.t,notes:c.notes}));
     this.byHand=[0,1].map(h=>clusters(this.notes.filter(n=>n.h===h&&n.f&&(step.watch||n.mine))));
     this.plans=this.byHand.map((cs,h)=>plan(cs,h?1:-1));
-    this.mute=mute;this.watching=!!step.watch;this.speed=step.speed;this.i=0;this.waiting=false;this.begin=this.notes[0]?.t||0;this.now=this.begin-1.6;this.finish=Math.max(0,...this.notes.map(n=>n.t+n.d));
+    this.mute=mute;this.watching=!!step.watch;this.speed=step.speed;this.i=0;this.help=step.help||0;this.hint=false;this.waiting=false;this.begin=this.notes[0]?.t||0;this.now=this.begin-1.6;this.finish=Math.max(0,...this.notes.map(n=>n.t+n.d));
     this.layout();this.playing=true;this.ended=false;this.mist=[];this.ticks=[];
   }
+  // step.help: 0 shows everything, 1 no lit keys, 2 no letters or hands either, 3 nothing at all. A miss or a long wait brings help back for that one note.
+  show(k){return this.help<k||this.hint}
   seek(t){this.now=Math.max(this.begin-1.6,Math.min(this.finish,t));for(const n of this.notes)n.state=n.t<this.now?2:0;this.ended=false;this.slide(0,true)}
-  want(){const s=this.steps?.[this.i];return s&&(this.waiting||s.t-this.now<.45*this.speed)?s.notes.filter(n=>!n.state).map(n=>n.p):null}
+  want(){const s=this.steps?.[this.i];return s&&(this.waiting||this.help>2||s.t-this.now<.45*this.speed)?s.notes.filter(n=>!n.state).map(n=>n.p):null}
   // the player pressed p (screen key or real piano)
   hit(p,octaveOk=false){
-    const s=this.steps?.[this.i],soon=s&&(this.waiting||s.t-this.now<.45*this.speed);if(!soon||this.ended)return null;
+    const s=this.steps?.[this.i],soon=s&&(this.waiting||this.help>2||s.t-this.now<.45*this.speed);if(!soon||this.ended)return null;
     const n=s.notes.find(n=>!n.state&&(n.p===p||octaveOk&&n.p%12===p%12));
-    if(!n){this.flash.set(p,{at:performance.now(),rgb:RED});this.onWrong(p,s.notes);return false}
+    if(!n){this.flash.set(p,{at:performance.now(),rgb:RED});this.hint=true;this.since=performance.now();this.onWrong(p,s.notes);return false}
     this.land(n);
-    if(s.notes.every(n=>n.state)){this.i++;this.waiting=false;this.now=Math.max(this.now,s.t);this.onHit(this.i,this.steps.length)}
+    if(s.notes.every(n=>n.state)){this.i++;this.waiting=this.hint=false;this.now=Math.max(this.now,s.t);this.onHit(this.i,this.steps.length)}
     return true;
   }
   land(n){n.state=1;n.at=performance.now();if(n.mine)this.ticks.push(n);this.flash.set(n.p,{at:n.at,rgb:HAND[n.h].rgb,hold:n.d/this.speed*1000});this.fog(this.x(n.p),this.top,HAND[n.h].rgb,calm.matches?4:13)}
@@ -97,7 +99,7 @@ export class Stage{
     if(this.playing&&!this.ended){
       const s=this.steps[this.i];
       if(!this.waiting){this.now+=dt*this.speed;if(s&&this.now>=s.t){this.now=s.t;this.waiting=true;this.since=ts}}
-      else if(ts-this.since>4000){this.since=ts+3000;for(const n of s.notes)if(!n.state)this.onHint(n.p)} // stuck? let them hear it
+      else if(ts-this.since>4000){this.since=ts+3000;this.hint=true;for(const n of s.notes)if(!n.state)this.onHint(n.p)} // stuck? let them hear it
       for(const n of this.notes)if(!n.state&&!n.mine&&n.t<=this.now){this.land(n);if(!this.mute)play(n.p,n.v,n.d/this.speed)}
       if(!s&&this.now>this.finish+.5){this.ended=true;this.onEnd()}
     }
@@ -126,14 +128,14 @@ export class Stage{
     this.mist=this.mist.filter(m=>m.age<m.max);g.globalAlpha=1;g.globalCompositeOperation='source-over';
   }
   lanes(){ // a quiet band above the keys the player should press now
-    const {g,top,kw}=this;if(!this.waiting)return;
+    const {g,top,kw}=this;if(!this.waiting||!this.show(1))return;
     for(const n of this.steps[this.i].notes)if(!n.state){const w=isBlack(n.p)?kw*.6:kw,x=this.x(n.p)-w/2;g.fillStyle=`rgba(${HAND[n.h].rgb},.13)`;g.fillRect(x,0,w,top)}
   }
   drawNotes(){
     const {g,top,kw}=this;g.save();g.beginPath();g.rect(0,0,this.W,top);g.clip();g.lineJoin='round';g.textAlign='center';
-    const lw=Math.max(1.5,Math.min(3,kw*.09)),last=[];
+    const lw=Math.max(1.5,Math.min(3,kw*.09)),last=[],text=this.show(2),now=this.steps[this.i]?.notes;
     for(const n of this.notes){
-      const b=this.y(n.t),t=this.y(n.t+n.d);if(t>top||b<-20)continue;
+      const b=this.y(n.t),t=this.y(n.t+n.d);if(t>top||b<-20||this.help>2&&!n.state&&!(this.hint&&now?.includes(n)))continue;
       const w=Math.min(54,(isBlack(n.p)?.62:.86)*kw),x=this.x(n.p)-w/2,h=Math.max(b-t-3,16),y=b-h,C=HAND[n.h],held=n.state===1&&b>top,e=Math.min(1.6,w*.05)*Math.min(1,h/110);
       if(held&&this.playing&&!this.waiting&&!calm.matches&&Math.random()<.35)this.fog(x+w/2,top,C.rgb,1);
       g.globalAlpha=n.state===2?.28:(n.mine||!this.steps.length)?1:.36;
@@ -141,18 +143,18 @@ export class Stage{
       g.fillStyle=C.c;g.fill();if(isBlack(n.p)){g.fillStyle='rgba(27,26,31,.28)';g.fill()}
       g.strokeStyle=this.picked===n?PAPER:INK;g.lineWidth=this.picked===n?lw*1.6:lw;g.stroke();
       const z=Math.min(24,w*.72,Math.max(11,h*.98));let side=false;
-      if(w>=11&&h>=z*.9){
+      if(text&&w>=11&&h>=z*.9){
         g.fillStyle=INK;g.font=`700 ${noteName(n.p).length>1?Math.min(z*.78,w*.56):z}px ${FONT}`;g.fillText(noteName(n.p),x+w/2,b-Math.max(3,Math.min(7,(h-z*.7)/2)));
         if(look.numbers&&n.f&&h>z*2.5&&z>10){const c=b-z*1.62-4;g.beginPath();g.arc(x+w/2,c,z*.47,0,7);g.fill();g.fillStyle=C.c;g.font=`800 ${z*.7}px ${FONT}`;g.fillText(n.f,x+w/2,c+z*.25)}
         else if(look.numbers&&n.f&&kw>13)side=true;
-      }else side=look.numbers&&n.f&&kw>13;
+      }else side=text&&look.numbers&&n.f&&kw>13;
       if(side)last.push(()=>{g.globalAlpha=n.state===2?.28:1;g.fillStyle=C.c;g.font=`800 ${Math.max(12,Math.min(17,kw*.5))}px ${FONT}`;g.textAlign='left';g.fillText(n.f,x+w+4,b-Math.max(2,h/2-6));g.textAlign='center'});
     }
     for(const f of last)f();
     g.restore();g.globalAlpha=1;
   }
   keys(ts){
-    const {g,top,kh,kw}=this,ahead=new Map(!this.watching&&this.playing&&this.steps?.[this.i+(this.waiting?1:0)]?this.steps[this.i+(this.waiting?1:0)].notes.map(n=>[n.p,HAND[n.h].c]):[]),wanted=new Map(this.waiting?this.steps[this.i].notes.filter(n=>!n.state).map(n=>[n.p,HAND[n.h].rgb]):[]),pulse=calm.matches?1:.5+.5*Math.sin(ts/230),lw=Math.max(1.2,Math.min(3,kw*.075));
+    const {g,top,kh,kw}=this,ahead=new Map(this.show(1)&&!this.watching&&this.playing&&this.steps?.[this.i+(this.waiting?1:0)]?this.steps[this.i+(this.waiting?1:0)].notes.map(n=>[n.p,HAND[n.h].c]):[]),wanted=new Map(this.waiting&&this.show(1)?this.steps[this.i].notes.filter(n=>!n.state).map(n=>[n.p,HAND[n.h].rgb]):[]),pulse=calm.matches?1:.5+.5*Math.sin(ts/230),lw=Math.max(1.2,Math.min(3,kw*.075));
     const tint=p=>{ // [rgb, strength]
       if(wanted.has(p))return [wanted.get(p),.45+.55*pulse];
       const f=this.flash.get(p);if(f){const a=ts-f.at,k=f.hold?(a<f.hold?1:1-(a-f.hold)/180):1-a/420;if(k>0)return [f.rgb,k];this.flash.delete(p)}
@@ -165,7 +167,7 @@ export class Stage{
       g.fillStyle=black?INK:PAPER;g.fill();if(G){g.fillStyle=`rgba(${G[0]},${G[1]})`;g.fill()}
       g.strokeStyle=INK;g.lineWidth=lw;g.stroke();
       if(black){g.strokeStyle='rgba(251,250,246,.2)';g.lineWidth=Math.max(1,lw*.5);g.beginPath();g.moveTo(x+w*.24,top+h*.08);g.lineTo(x+w*.22,top+h*.8);g.stroke()}
-      else if(kw>15&&(p%12===0||look.names&&kw>20)){g.fillStyle=p%12?'#8d8894':'#37343d';g.font=`600 ${Math.min(19,kw*.44)}px ${FONT}`;g.textAlign='center';g.fillText(p%12?noteName(p):'C'+(p/12-1),x+w/2,top+h-Math.max(6,kh*.035))}
+      else if(kw>15&&(p%12===0||look.names&&kw>20&&this.show(2))){g.fillStyle=p%12?'#8d8894':'#37343d';g.font=`600 ${Math.min(19,kw*.44)}px ${FONT}`;g.textAlign='center';g.fillText(p%12?noteName(p):'C'+(p/12-1),x+w/2,top+h-Math.max(6,kh*.035))}
       // the key after this one, so the next move is never a surprise
       if(ahead.has(p)&&!wanted.has(p)){const y=black?top+h*.62:top+h*.7,q=Math.max(3,w*.17);g.fillStyle=ahead.get(p);g.strokeStyle=INK;g.lineWidth=lw*.8;g.beginPath();g.arc(x+w/2,y,q,0,7);g.fill();g.stroke()}
     };
@@ -175,6 +177,7 @@ export class Stage{
   }
   // ---- hands ----
   hand(h,dt,ts){
+    if(!this.show(2))return;
     const wait=this.waiting?this.steps[this.i].notes.filter(n=>!n.state):null,fs=pose(this.plans[h],this.now,wait,calm.matches?1:.5+.5*Math.sin(ts/230));if(!fs)return;
     const {kw,kh,top}=this,s=h?1:-1,u=Math.min(kw*1.02,kh*.25);
     // fingertips rest near the front of the white keys, further in for black ones; the thumb plays on the very edge

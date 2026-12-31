@@ -3,7 +3,7 @@
 import {fft} from './fft.js';
 const hz=p=>440*2**((p-69)/12);
 export class Detector{
-  constructor(rate){this.rate=rate;this.level=0;this.floor=1e-3;this.reset()}
+  constructor(rate,tuned={}){this.rate=rate;this.tuned=tuned;this.past=[];this.level=0;this.floor=1e-3;this.reset()}
   reset(){this.t0=-1e9;this.pre=null;this.prev=[];this.hits=new Map();this.told=true;this.rms=[]}
   spectrum(buf,n){
     const re=new Float64Array(n),im=new Float64Array(n),o=buf.length-n;
@@ -23,6 +23,11 @@ export class Detector{
       &&!(Math.min(...want)>84&&e<this.top*.4)){
       this.t0=now;this.pre=old.spec;this.told=false;
     }
+    // Remember how one key alone sounds on this piano, a moment after it was struck.
+    const mid=n===8192?spec:this.spectrum(buf,8192),old8=this.past.find(x=>now-x.now<=75)?.mid;if(this.t0===now)this.pre8=old8;this.past=[...this.past.filter(x=>now-x.now<120),{now,mid}];
+    this.late=now-this.t0>=200&&this.pre8?this.strength(mid,this.pre8):null;
+    if(this.solo&&this.solo.t0!==this.t0)this.solo=null;
+    if(this.solo&&this.late){const p=this.solo.p,a=this.partialsDb(p),b=this.tuned[p];this.tuned[p]=b?b.map((x,i)=>(x+a[i])/2):a;this.solo=null}
     this.prev=[...this.prev.filter(x=>now-x.now<120),{now,n,s,spec,e}];
     const res={ok:false,hit:[],wrong:null,unclear:false},age=now-this.t0;
     if(age>=(want.length>1?130:35)&&age<620&&this.pre?.length===spec.length){
@@ -39,8 +44,22 @@ export class Detector{
     }
     for(const [p,t] of this.hits)if(now-t>1500||!want.includes(p))this.hits.delete(p); // chords may be rolled
     res.hit=[...this.hits.keys()];res.ok=want.every(p=>this.hits.has(p));
+    if(res.ok&&want.length===1)this.solo={p:want[0],t0:this.t0};
     if(res.ok){this.hits.clear();this.pre=null;this.told=true} // one strike, one step
     return res;
+  }
+  strength(a,b){const d=new Float32Array(a.length);for(let i=2;i<d.length;i++)d[i]=Math.max(0,a[i]-.9*b[i]);return d}
+  partialsDb(p){return [1,2,3,4,5,6,7].map(h=>20*Math.log10(this.peak(this.late,hz(p)*h*Math.sqrt(1+4e-4*h*h),8192)+1e-6))}
+  // One key or an octave? The upper key only changes every second overtone of the lower one, so compare with how the lower key sounds
+  // alone on this piano. Never heard it alone: give the player the benefit of the doubt.
+  octave(p){
+    const b=this.tuned[p];if(!b)return true;if(!this.late)return false;if(this.oct?.t0===this.t0)return this.oct.yes; // one look at each strike
+    return (this.oct={t0:this.t0,yes:this.compare(p,b)}).yes;
+  }
+  compare(p,b){
+    const a=this.partialsDb(p),top=Math.max(...b),ok=h=>b[h-1]>top-40,odd=[1,3,5,7].filter(ok),even=[2,4,6].filter(ok);if(odd.length<2||!even.length)return true;
+    const d=h=>a[h-1]-b[h-1],mx=odd.reduce((s,h)=>s+h,0)/odd.length,my=odd.reduce((s,h)=>s+d(h),0)/odd.length,v=odd.reduce((s,h)=>s+(h-mx)**2,0),k=odd.length>2?odd.reduce((s,h)=>s+(h-mx)*(d(h)-my),0)/v:0;
+    return Math.max(...even.map(h=>Math.abs(d(h)-my-k*(h-mx))))>=4;
   }
   peak(d,f,n){const c=f*n/this.rate,r=Math.max(1,c*(f>1000?.02:.014));let m=0;for(let i=Math.max(1,Math.round(c-r));i<=Math.round(c+r)&&i<d.length;i++)m=Math.max(m,d[i]);return m}
   partials(p,at,k=6){const f=hz(p),a=[];for(let h=1;h<=k&&h*f<5000;h++)a.push(Math.sqrt(at(h*f*Math.sqrt(1+4e-4*h*h))));return a}
@@ -52,7 +71,7 @@ export class Detector{
     // judge a chord note only by overtones the other chord notes cannot produce
     const shared=g=>want.some(q=>{if(q===p)return false;const h=Math.round(g/hz(q));return h>=1&&Math.abs(1200*Math.log2(g/hz(q)/h))<45});
     const own=a.filter((x,i)=>!shared(f*(i+1)));
-    if(!own.length)return want.some(q=>q<p&&this.hits.has(q));   // upper note of an octave hides inside the lower one
+    if(!own.length){const low=want.find(q=>q<p&&(p-q)%12===0&&this.hits.has(q))??want.find(q=>q<p&&this.hits.has(q));return low!==undefined&&(want.length>2||p-low!==12||this.octave(low))} // upper note of an octave hides inside the lower one
     if(Math.max(...own.slice(0,3))<(chord?.24:.3))return false;
     const s=this.score(p,at);
     for(const o of [-2,-1,1,2])if(!want.includes(p+o)&&this.score(p+o,at)>s*(chord?1.02:.92))return false;
